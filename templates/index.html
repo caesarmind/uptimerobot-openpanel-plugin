@@ -1,0 +1,134 @@
+{{define "content"}}
+<link rel="stylesheet" href="{{.Plugin.Static "style.css"}}">
+<section x-data="uptimeRobot('{{.Plugin.ActionURL ""}}')" x-init="init()">
+  <div class="flex flex-col gap-4 px-4 pt-6 pb-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8 border-b border-gray-200 mb-6 dark:border-gray-800">
+    <div>
+      <h1 class="text-lg font-semibold text-gray-900 dark:text-gray-50">{{.T.Get "Monitoring"}}</h1>
+      <p class="mt-1 text-sm text-gray-500 max-w-3xl">{{.T.Get "Get alerted when a website goes down. Your UptimeRobot account checks each site you turn on here from outside this server."}}</p>
+    </div>
+    <div x-show="account.connected" x-cloak class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-gray-500">
+      <span>{{.T.Get "UptimeRobot account"}}: <span class="font-medium text-gray-900 dark:text-gray-50" x-text="account.email || '-'"></span></span>
+      <span x-show="account.monitor_limit">{{.T.Get "Monitors used"}}: <span class="font-medium text-gray-900 dark:text-gray-50" x-text="account.monitors_used + ' / ' + account.monitor_limit"></span></span>
+      <button type="button" class="ur-btn" @click="disconnect()" :disabled="busy">{{.T.Get "Disconnect"}}</button>
+    </div>
+  </div>
+
+  <div class="px-4 pb-8 sm:px-6 lg:px-8">
+    <div class="max-w-5xl">
+      <p x-show="loading" class="text-sm text-gray-500">{{.T.Get "Loading..."}}</p>
+
+      <div x-show="error" x-cloak role="alert" class="ur-alert ur-alert-error mb-4 whitespace-pre-wrap text-sm" x-text="error"></div>
+      <div x-show="message" x-cloak role="status" class="ur-alert ur-alert-ok mb-4 text-sm" x-text="message"></div>
+      <div x-show="account.account_error" x-cloak class="ur-alert ur-alert-warn mb-4 text-sm">
+        {{.T.Get "UptimeRobot did not accept the saved key"}}: <span x-text="account.account_error"></span>
+        {{.T.Get "If you regenerated it, disconnect and connect again with the new Main API key."}}
+      </div>
+
+      <!-- not connected -->
+      <form x-show="!loading && !account.connected" x-cloak class="grid grid-cols-1 gap-x-8 gap-y-6 md:grid-cols-3" @submit.prevent="connect()">
+        <div>
+          <h2 class="font-semibold text-gray-900 dark:text-gray-50">{{.T.Get "Connect UptimeRobot"}}</h2>
+          <p class="mt-1 text-sm/6 text-gray-500">{{.T.Get "Use your own UptimeRobot account. The free plan has 50 monitors that check every 5 minutes. Alerts, contacts and status pages are set up in UptimeRobot."}}</p>
+          <p class="mt-2 text-sm/6 text-gray-500"><a href="https://uptimerobot.com/" target="_blank" rel="noopener" class="ur-a">{{.T.Get "Create a free account"}}</a></p>
+        </div>
+        <div class="md:col-span-2">
+          <label for="ur-key" class="block text-sm font-medium text-gray-900 dark:text-gray-50">{{.T.Get "Main API key"}}</label>
+          <input id="ur-key" type="password" x-model="key" required autocomplete="off" spellcheck="false" maxlength="128" class="ur-input mt-2 font-mono">
+          <p class="mt-2 text-xs text-gray-500">{{.T.Get "In UptimeRobot open Integrations & API, then API, and create or copy the Main API key. A read-only or monitor-specific key can't create monitors."}}</p>
+          <p class="mt-2 text-xs text-gray-500">{{.T.Get "Privacy: the names of the domains you turn on are sent to UptimeRobot (uptimerobot.com), which then checks those sites from its own servers. Nothing is sent for domains that stay off."}}</p>
+          <div class="mt-4 flex justify-end">
+            <button type="submit" class="ur-btn ur-btn-primary" :disabled="busy">
+              <span x-show="!busy">{{.T.Get "Connect"}}</span><span x-show="busy" x-cloak>{{.T.Get "Checking the key..."}}</span>
+            </button>
+          </div>
+        </div>
+      </form>
+
+      <!-- connected -->
+      <div x-show="!loading && account.connected" x-cloak>
+        <div x-show="limitReached()" class="ur-alert ur-alert-warn mb-4 text-sm">{{.T.Get "Your UptimeRobot plan has no free monitors left, so new sites can't be turned on. Delete a monitor or upgrade the plan in UptimeRobot."}}</div>
+
+        <!-- domains that are gone -->
+        <div x-show="leftovers().length" class="ur-alert ur-alert-warn mb-6 text-sm">
+          <p class="font-medium">{{.T.Get "Domains that no longer exist"}}</p>
+          <p class="mt-1">{{.T.Get "These monitors belong to domains that are not on this account anymore. Delete the monitor, or keep it in UptimeRobot and take it off this page."}}</p>
+          <ul class="mt-3 space-y-2">
+            <template x-for="m in leftovers()" :key="m.id">
+              <li class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <span class="font-mono" x-text="m.url || m.domain"></span>
+                <span class="flex gap-2">
+                  <button type="button" class="ur-btn ur-btn-danger" @click="remove(m)" :disabled="busy" x-text="m.adopted ? '{{.T.Get "Take off this page"}}' : '{{.T.Get "Delete monitor"}}'"></button>
+                  <button type="button" class="ur-btn" @click="keep(m)" :disabled="busy" x-show="!m.adopted">{{.T.Get "Keep"}}</button>
+                </span>
+              </li>
+            </template>
+          </ul>
+        </div>
+
+        <p x-show="!domains.length" class="text-sm text-gray-500">{{.T.Get "No domains found on this account."}}</p>
+
+        <div x-show="domains.length" class="ur-table-wrap rounded-md border border-gray-200 dark:border-gray-800">
+          <table class="ur-table w-full text-sm">
+            <thead>
+              <tr>
+                <th scope="col">{{.T.Get "Domain"}}</th>
+                <th scope="col">{{.T.Get "Monitor"}}</th>
+                <th scope="col">{{.T.Get "Status"}}</th>
+                <th scope="col" class="ur-num">24 h</th>
+                <th scope="col" class="ur-num">7 d</th>
+                <th scope="col" class="ur-num">30 d</th>
+                <th scope="col"><span class="sr-only">{{.T.Get "Links"}}</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <template x-for="d in domains" :key="d">
+                <tr>
+                  <td>
+                    <div class="flex items-center gap-2">
+                      <select x-show="!monitorOf(d)" x-model="schemes[d]" class="ur-scheme" :disabled="busy" aria-label="{{.T.Get "Protocol"}}">
+                        <option value="https">https://</option>
+                        <option value="http">http://</option>
+                      </select>
+                      <span x-show="monitorOf(d)" class="text-gray-500" x-text="(monitorOf(d) || {}).url ? monitorOf(d).url.split('://')[0] + '://' : ''"></span>
+                      <span class="font-medium text-gray-900 dark:text-gray-50" x-text="d"></span>
+                    </div>
+                  </td>
+                  <td>
+                    <button type="button" role="switch" class="ur-switch" :aria-checked="!!monitorOf(d)"
+                            :aria-label="'{{.T.Get "Monitor"}} ' + d"
+                            :disabled="busy || pending[d] || (!monitorOf(d) && limitReached())"
+                            @click="toggle(d)"><span></span></button>
+                    <span x-show="pending[d]" x-cloak class="ml-2 text-xs text-gray-500">{{.T.Get "Working..."}}</span>
+                  </td>
+                  <td>
+                    <template x-if="monitorOf(d)">
+                      <span class="ur-badge" :class="'ur-badge-' + statusKey(monitorOf(d).status)">
+                        <span x-show="statusKey(monitorOf(d).status) === 'up'">{{.T.Get "Up"}}</span>
+                        <span x-show="statusKey(monitorOf(d).status) === 'down'">{{.T.Get "Down"}}</span>
+                        <span x-show="statusKey(monitorOf(d).status) === 'seems'">{{.T.Get "Seems down"}}</span>
+                        <span x-show="statusKey(monitorOf(d).status) === 'paused'">{{.T.Get "Paused"}}</span>
+                        <span x-show="statusKey(monitorOf(d).status) === 'pending'">{{.T.Get "Pending"}}</span>
+                      </span>
+                    </template>
+                    <span x-show="!monitorOf(d)" class="text-gray-400 dark:text-gray-600">{{.T.Get "Off"}}</span>
+                  </td>
+                  <td class="ur-num" x-text="pct(monitorOf(d), 'day')"></td>
+                  <td class="ur-num" x-text="pct(monitorOf(d), 'week')"></td>
+                  <td class="ur-num" x-text="pct(monitorOf(d), 'month')"></td>
+                  <td class="text-right">
+                    <a x-show="monitorOf(d)" :href="(monitorOf(d) || {}).dashboard" target="_blank" rel="noopener" class="ur-a whitespace-nowrap text-xs">{{.T.Get "Open in UptimeRobot"}}</a>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+
+        <p class="mt-3 text-xs text-gray-500">{{.T.Get "Turning a site off deletes its monitor in UptimeRobot. Monitors you made on the UptimeRobot dashboard are never deleted from here: if one already watches the same address it is shown here, and turning it off only takes it off this page."}}</p>
+        <p class="mt-1 text-xs text-gray-500">{{.T.Get "Set up alert contacts, check intervals and status pages on the"}} <a href="https://dashboard.uptimerobot.com/" target="_blank" rel="noopener" class="ur-a">{{.T.Get "UptimeRobot dashboard"}}</a>.</p>
+      </div>
+    </div>
+  </div>
+</section>
+<script src="{{.Plugin.Static "app.js"}}"></script>
+{{end}}
