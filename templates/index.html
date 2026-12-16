@@ -100,8 +100,8 @@
                         <option value="http">http://</option>
                       </select>
                       <span x-show="shown(d)" class="text-gray-500" x-text="(shown(d) || {}).url ? shown(d).url.split('://')[0] + '://' : ''"></span>
-                      <span class="font-medium text-gray-900 dark:text-gray-50" x-text="d"></span>
-                      <span x-show="locked(d) && pathOf(shown(d))" x-cloak class="text-xs text-gray-500" x-text="pathOf(shown(d))"></span>
+                      <span class="whitespace-nowrap font-medium text-gray-900 dark:text-gray-50" x-text="d"></span>
+                      <span x-show="pathOf(shown(d))" x-cloak class="text-xs text-gray-500" x-text="pathOf(shown(d))"></span>
                     </div>
                   </td>
                   <td>
@@ -111,7 +111,7 @@
                             :title="locked(d) ? '{{.T.Get "Made on the UptimeRobot dashboard, change it there."}}' : null"
                             @click="toggle(d)"><span></span></button>
                     <span x-show="pending[d]" x-cloak class="ml-2 text-xs text-gray-500">{{.T.Get "Working..."}}</span>
-                    <span x-show="locked(d)" x-cloak class="ml-2 text-xs text-gray-500">{{.T.Get "Made in UptimeRobot"}}<span x-show="external(d).length > 1" x-text="' (+' + (external(d).length - 1) + ')'"></span></span>
+                    <span x-show="locked(d)" x-cloak class="ml-2 whitespace-nowrap text-xs text-gray-500">{{.T.Get "Made in UptimeRobot"}}<span x-show="external(d).length > 1" x-text="' (+' + (external(d).length - 1) + ')'"></span></span>
                   </td>
                   <td>
                     <template x-if="shown(d)">
@@ -129,8 +129,10 @@
                   <td x-show="uptime" class="ur-num" x-text="pct(shown(d), 'day')"></td>
                   <td x-show="uptime" class="ur-num" x-text="pct(shown(d), 'week')"></td>
                   <td x-show="uptime" class="ur-num" x-text="pct(shown(d), 'month')"></td>
-                  <td class="text-right">
-                    <a x-show="shown(d)" :href="(shown(d) || {}).dashboard" target="_blank" rel="noopener" class="ur-a whitespace-nowrap text-xs">{{.T.Get "Open in UptimeRobot"}}</a>
+                  <td class="text-right whitespace-nowrap">
+                    <button type="button" x-show="canTakeOver(d)" x-cloak class="ur-mini" :disabled="busy || pending[d]" @click="takeOver(d)">{{.T.Get "Manage here"}}</button>
+                    <button type="button" x-show="canReset(d)" x-cloak class="ur-mini" :disabled="busy || pending[d]" @click="reset(d)" title="{{.T.Get "Start the uptime history over"}}">{{.T.Get "Reset"}}</button>
+                    <a x-show="shown(d)" :href="(shown(d) || {}).dashboard" target="_blank" rel="noopener" class="ur-a ml-2 text-xs">{{.T.Get "Open in UptimeRobot"}}</a>
                   </td>
                 </tr>
               </template>

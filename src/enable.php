@@ -27,7 +27,7 @@ foreach ($existing as $m) {
     }
 }
 
-[$id, $err] = ur_create($cfg, $url, $domain);
+[$id, $err] = ur_create($cfg, ['url' => $url, 'name' => $domain]);
 if ($err !== null) {
     ur_fail('UptimeRobot could not create the monitor: ' . $err);
 }

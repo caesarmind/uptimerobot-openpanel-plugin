@@ -527,16 +527,124 @@ function ur_search(&$cfg, $domain) {
     return $err !== null ? [null, $err] : [array_map('ur_norm_v2', array_filter((array) ($data['monitors'] ?? []), fn($m) => isset($m['id']))), null];
 }
 
-// [new monitor id, error]; no interval is sent, so the account's default applies
-function ur_create(&$cfg, $url, $name) {
+// ids of the account's active alert contacts: [ids, error]
+// a monitor made on the dashboard notifies them by default; over the API nobody is notified
+// unless the contacts are named, so the plugin names all active ones
+function ur_contacts(&$cfg) {
+    $ids = [];
     if ($cfg['auth'] === 'oauth') {
-        [$r, $err] = ur_mcp($cfg, 'create-monitor', ['friendlyName' => $name, 'type' => 'HTTP', 'url' => $url]);
+        [$r, $err] = ur_mcp($cfg, 'list-alert-contacts', ['limit' => 100]);
+        if ($err !== null) {
+            return [null, $err];
+        }
+        foreach ((array) ($r['alertContacts'] ?? []) as $c) {
+            if (isset($c['id']) && strcasecmp((string) ($c['status'] ?? ''), 'Active') === 0) {
+                $ids[] = (string) $c['id'];
+            }
+        }
+        return [$ids, null];
+    }
+    [$data, $err] = ur_call('getAlertContacts', [], $cfg['api_key']);
+    if ($err !== null) {
+        return [null, $err];
+    }
+    foreach ((array) ($data['alert_contacts'] ?? []) as $c) {
+        if (isset($c['id']) && (int) ($c['status'] ?? 0) === 2) {
+            $ids[] = (string) $c['id'];
+        }
+    }
+    return [$ids, null];
+}
+
+// the settings Reset copies to the new monitor: [settings, error]
+// type HTTP or KEYWORD, url, name, interval, timeout and the keyword fields
+function ur_settings(&$cfg, $id) {
+    if ($cfg['auth'] === 'oauth') {
+        [$d, $err] = ur_mcp($cfg, 'get-monitor-details', ['monitorId' => (int) $id]);
+        if ($err !== null) {
+            return [null, $err];
+        }
+        return [[
+            'type' => strtoupper((string) ($d['type'] ?? '')),
+            'url' => (string) ($d['url'] ?? ''),
+            'name' => (string) ($d['name'] ?? ''),
+            'interval' => (int) ($d['interval'] ?? 0),
+            'timeout' => (int) ($d['timeout'] ?? 0),
+            'keywordType' => (string) ($d['keywordType'] ?? ''),
+            'keywordValue' => (string) ($d['keywordValue'] ?? ''),
+            'keywordCaseType' => (int) ($d['keywordCaseType'] ?? 0),
+        ], null];
+    }
+    [$data, $err] = ur_call('getMonitors', ['monitors' => (string) (int) $id, 'timeout' => '1'], $cfg['api_key']);
+    if ($err !== null) {
+        return [null, $err];
+    }
+    $m = $data['monitors'][0] ?? null;
+    if (!$m) {
+        return [null, 'The monitor is not in UptimeRobot anymore.'];
+    }
+    return [[
+        'type' => ['1' => 'HTTP', '2' => 'KEYWORD'][(string) ($m['type'] ?? '')] ?? 'OTHER',
+        'url' => (string) ($m['url'] ?? ''),
+        'name' => (string) ($m['friendly_name'] ?? ''),
+        'interval' => (int) ($m['interval'] ?? 0),
+        'timeout' => (int) ($m['timeout'] ?? 0),
+        'keywordType' => ['1' => 'ALERT_EXISTS', '2' => 'ALERT_NOT_EXISTS'][(string) ($m['keyword_type'] ?? '')] ?? '',
+        'keywordValue' => (string) ($m['keyword_value'] ?? ''),
+        'keywordCaseType' => (int) ($m['keyword_case_type'] ?? 0),
+    ], null];
+}
+
+// [new monitor id, error]; $set as from ur_settings, or just url and name for a plain HTTP monitor
+// without an interval the account's default applies; every active alert contact is notified
+function ur_create(&$cfg, $set, $contacts = null) {
+    if ($contacts === null) {
+        [$contacts, $err] = ur_contacts($cfg);
+        if ($err !== null) {
+            return [0, 'Could not read your alert contacts: ' . $err];
+        }
+    }
+    $type = ($set['type'] ?? 'HTTP') === 'KEYWORD' ? 'KEYWORD' : 'HTTP';
+    $interval = (int) ($set['interval'] ?? 0);
+    $timeout = (int) ($set['timeout'] ?? 0);
+    if ($cfg['auth'] === 'oauth') {
+        $args = ['friendlyName' => $set['name'], 'type' => $type, 'url' => $set['url']];
+        if ($interval > 0) {
+            $args['interval'] = $interval;
+        }
+        if ($timeout >= 1 && $timeout <= 60) {
+            $args['timeout'] = $timeout;
+        }
+        if ($type === 'KEYWORD') {
+            $args['keywordType'] = $set['keywordType'] === 'ALERT_EXISTS' ? 'ALERT_EXISTS' : 'ALERT_NOT_EXISTS';
+            $args['keywordValue'] = $set['keywordValue'];
+            $args['keywordCaseType'] = $set['keywordCaseType'] ? 1 : 0;
+        }
+        if ($contacts) {
+            $args['assignedAlertContacts'] = array_map(fn($c) => ['alertContactId' => $c, 'threshold' => 0, 'recurrence' => 0], $contacts);
+        }
+        [$r, $err] = ur_mcp($cfg, 'create-monitor', $args);
         if ($err !== null) {
             return [0, $err];
         }
         return [(int) ($r['id'] ?? $r['monitor']['id'] ?? 0), null];
     }
-    [$data, $err] = ur_call('newMonitor', ['type' => '1', 'url' => $url, 'friendly_name' => $name], $cfg['api_key']);
+    $args = ['type' => $type === 'KEYWORD' ? '2' : '1', 'url' => $set['url'], 'friendly_name' => $set['name']];
+    if ($interval > 0) {
+        $args['interval'] = (string) $interval;
+    }
+    if ($timeout >= 1 && $timeout <= 60) {
+        $args['timeout'] = (string) $timeout;
+    }
+    if ($type === 'KEYWORD') {
+        $args['keyword_type'] = $set['keywordType'] === 'ALERT_EXISTS' ? '1' : '2';
+        $args['keyword_value'] = $set['keywordValue'];
+        $args['keyword_case_type'] = $set['keywordCaseType'] ? '1' : '0';
+    }
+    if ($contacts) {
+        $args['alert_contacts'] = implode('-', array_map(fn($c) => $c . '_0_0', $contacts));
+    }
+    [$data, $err] = ur_call('newMonitor', $args, $cfg['api_key']);
     return $err !== null ? [0, $err] : [(int) ($data['monitor']['id'] ?? 0), null];
 }
 

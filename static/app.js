@@ -245,6 +245,56 @@ function uptimeRobot(actionBase) {
       this.busy = false;
     },
 
+    // runs one row action with the row marked busy, then reloads the list
+    async rowAction(domain, fn) {
+      this.pending[domain] = true;
+      this.busy = true;
+      this.error = this.message = '';
+      try {
+        await fn();
+      } catch (e) {
+        this.error = e.message;
+      }
+      try {
+        await this.reloadList();
+      } catch (e) {
+        this.error = this.error || e.message;
+      }
+      this.pending[domain] = false;
+      this.busy = false;
+    },
+
+    // a dashboard monitor (locked or adopted) becomes managed here, unchanged
+    canTakeOver(domain) {
+      const m = this.monitorOf(domain);
+      return m ? !!m.adopted : this.locked(domain);
+    },
+
+    async takeOver(domain) {
+      const m = this.shown(domain);
+      if (!m || !UR_DOMAIN_RE.test(domain) || !UR_ID_RE.test(String(m.id))) return;
+      if (!confirm('Manage the monitor for ' + m.url + ' from this page? It stays as it is. From now on, turning ' + domain + ' off deletes it in UptimeRobot, and Reset can start its history over.')) return;
+      await this.rowAction(domain, async () => {
+        await this.must('takeover', { domain, monitor_id: String(m.id) });
+        this.say(domain + ' is managed here now.');
+      });
+    },
+
+    canReset(domain) {
+      const m = this.monitorOf(domain);
+      return !!m && !m.adopted;
+    },
+
+    async reset(domain) {
+      const m = this.monitorOf(domain);
+      if (!m || m.adopted || !UR_ID_RE.test(String(m.id))) return;
+      if (!confirm('Start the history of ' + domain + ' over?\n\nThe monitor is deleted and a new one is made for ' + m.url + ' with the same type, keyword, interval and timeout. Its past checks, incidents and uptime are gone for good. The new monitor notifies all your active alert contacts.')) return;
+      await this.rowAction(domain, async () => {
+        await this.must('reset', { monitor_id: String(m.id) });
+        this.say('The history of ' + domain + ' starts over. The first check runs within a few minutes.');
+      });
+    },
+
     async remove(m) {
       if (!UR_ID_RE.test(String(m.id))) return;
       if (!m.adopted && !confirm('Delete the monitor for ' + (m.url || m.domain) + ' in UptimeRobot?')) return;

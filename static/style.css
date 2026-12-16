@@ -69,3 +69,9 @@
 .ur-link:hover { color: #111827; text-decoration: underline; text-underline-offset: 4px; }
 .dark .ur-link { color: #d1d5db; }
 .dark .ur-link:hover { color: #f9fafb; }
+
+.ur-mini { margin-left: .375rem; border: 1px solid #d1d5db; border-radius: .375rem; padding: .0625rem .5rem; font-size: .75rem; line-height: 1.25rem; background: transparent; color: inherit; cursor: pointer; }
+.ur-mini:hover { background: #f3f4f6; }
+.ur-mini:disabled { opacity: .5; cursor: not-allowed; }
+.dark .ur-mini { border-color: #374151; }
+.dark .ur-mini:hover { background: #1f2937; }

@@ -60,6 +60,8 @@ actions = {
     "enable": php("enable", ["domain", "scheme"]),
     "disable": php("disable", ["monitor_id"]),
     "forget": php("forget", ["monitor_id"]),
+    "reset": php("reset", ["monitor_id"], timeout=60),
+    "takeover": php("takeover", ["domain", "monitor_id"], timeout=60),
 }
 
 # the panel skips the whole plugin when a placeholder has no param
