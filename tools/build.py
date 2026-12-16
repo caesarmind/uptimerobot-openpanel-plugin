@@ -57,10 +57,10 @@ actions = {
     "connect": php("connect", ["api_key"]),
     "disconnect": php("disconnect"),
     "list": php("list", timeout=60),
-    "enable": php("enable", ["domain", "scheme"]),
+    "enable": php("enable", ["domain", "scheme"], timeout=90),  # may wait out a rate limit
     "disable": php("disable", ["monitor_id"]),
     "forget": php("forget", ["monitor_id"]),
-    "reset": php("reset", ["monitor_id"], timeout=60),
+    "reset": php("reset", ["monitor_id"], timeout=90),
     "takeover": php("takeover", ["domain", "monitor_id"], timeout=60),
 }
 

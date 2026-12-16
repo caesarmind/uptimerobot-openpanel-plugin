@@ -21,8 +21,8 @@
       <div x-show="error" x-cloak role="alert" class="ur-alert ur-alert-error mb-4 whitespace-pre-wrap text-sm" x-text="error"></div>
       <div x-show="message" x-cloak role="status" class="ur-alert ur-alert-ok mb-4 text-sm" x-text="message"></div>
       <div x-show="account.account_error" x-cloak class="ur-alert ur-alert-warn mb-4 text-sm">
-        {{.T.Get "UptimeRobot did not accept the saved key"}}: <span x-text="account.account_error"></span>
-        {{.T.Get "If you regenerated it, disconnect and connect again with the new Main API key."}}
+        {{.T.Get "UptimeRobot could not read the account"}}: <span x-text="account.account_error"></span>
+        <span x-show="account.auth === 'key'">{{.T.Get "If you regenerated the key, disconnect and connect again with the new Main API key."}}</span>
       </div>
 
       <!-- not connected -->
@@ -125,6 +125,7 @@
                     </template>
                     <span x-show="shown(d) && (shown(d) || {}).since" class="ml-1 whitespace-nowrap text-xs text-gray-500" x-text="'{{.T.Get "for"}} ' + ((shown(d) || {}).since || '')"></span>
                     <span x-show="!shown(d)" class="text-gray-400 dark:text-gray-600">{{.T.Get "Off"}}</span>
+                    <span x-show="!shown(d) && unfinished.includes(d)" x-cloak class="ml-1 text-xs text-gray-500">{{.T.Get "Reset not finished: turn it on to make the monitor again with its saved settings."}}</span>
                   </td>
                   <td x-show="uptime" class="ur-num">
                     <div class="flex items-center justify-end gap-2">

@@ -44,4 +44,4 @@ if ($cfg['auth'] === 'oauth') {
 if ($changed) {
     ur_save($cfg);
 }
-ur_out(['monitors' => $out, 'others' => $others, 'uptime' => true]);
+ur_out(['monitors' => $out, 'others' => $others, 'uptime' => true, 'unfinished' => array_keys($cfg['unfinished'])]);

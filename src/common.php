@@ -2,7 +2,8 @@
 // runs as php -r in the user's PHP container, $argv holds the params from actions.json in order
 //
 // Every action prints one JSON object and exits 0, errors included ({"ok": false, "error": "..."}).
-// When an action exits non-zero the panel logs its whole command line, and connect has the API key on it.
+// When an action exits non-zero the panel logs its whole command line, and connect has the API key on it
+// (oauth_finish the sign-in code).
 //
 // Two ways in: "Connect with UptimeRobot" (OAuth, the monitors are then managed through UptimeRobot's
 // MCP server, the only place their OAuth tokens work) or an API key (API v2).
@@ -14,7 +15,8 @@ const UR_API = 'https://api.uptimerobot.com/v2/';
 const UR_API3 = 'https://api.uptimerobot.com/v3/';
 const UR_OAUTH = 'https://mcp.uptimerobot.com/mcp/oauth/';
 const UR_MCP = 'https://mcp.uptimerobot.com/mcp';
-const UR_UA = 'OpenPanel-UptimeRobot-Plugin/1.1';
+const UR_UA = 'OpenPanel-UptimeRobot-Plugin';
+const UR_LIMITED = 'UptimeRobot is limiting requests from this account. Wait a minute and try again.';
 const UR_TIMEOUT = 15;
 const UR_DOMAIN_RE = '/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/';
 const UR_KEY_RE = '/^[A-Za-z0-9_-]{10,128}$/';
@@ -130,6 +132,13 @@ function ur_load() {
     if (!is_array($cfg['incidents'] ?? null)) {
         unset($cfg['incidents']);
     }
+    $unfinished = [];
+    foreach ((array) ($cfg['unfinished'] ?? []) as $domain => $set) {
+        if (is_string($domain) && preg_match(UR_DOMAIN_RE, $domain) && is_array($set) && is_string($set['url'] ?? null) && preg_match('#^https?://#i', $set['url'])) {
+            $unfinished[$domain] = $set;
+        }
+    }
+    $cfg['unfinished'] = $unfinished;
     foreach ([$cfg['api_key'] ?? '', $cfg['oauth']['access_token'] ?? '', $cfg['oauth']['refresh_token'] ?? '',
               $cfg['oauth']['client_secret'] ?? '', $cfg['pending']['client_secret'] ?? '', $cfg['pending']['verifier'] ?? ''] as $s) {
         ur_secret($s);
@@ -168,8 +177,9 @@ function ur_lock() {
 function ur_save($cfg) {
     ur_mkdir();
     $out = [];
-    // born: monitor id -> creation time; incidents: the last downtime list and when it was read
-    foreach (['auth', 'api_key', 'oauth', 'pending', 'email', 'born', 'incidents'] as $k) {
+    // born: monitor id -> creation time; incidents: the last downtime list and when it was read;
+    // unfinished: domain -> the settings of a monitor Reset deleted and could not make again
+    foreach (['auth', 'api_key', 'oauth', 'pending', 'email', 'born', 'incidents', 'unfinished'] as $k) {
         if (isset($cfg[$k]) && $cfg[$k] !== '' && $cfg[$k] !== []) {
             $out[$k] = $cfg[$k];
         }
@@ -219,6 +229,9 @@ function ur_http($method, $url, $headers, $body) {
             curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
         }
         $resp = curl_exec($ch);
+        if ($resp === false && !empty($GLOBALS['ur_soft'])) {
+            return [0, ''];
+        }
         if ($resp === false) {
             ur_fail('Could not reach UptimeRobot: ' . curl_error($ch));
         }
@@ -236,6 +249,9 @@ function ur_http($method, $url, $headers, $body) {
         'ssl' => ['verify_peer' => true, 'verify_peer_name' => true],
     ]);
     $resp = @file_get_contents($url, false, $ctx);
+    if ($resp === false && !empty($GLOBALS['ur_soft'])) {
+        return [0, ''];
+    }
     if ($resp === false) {
         $e = error_get_last();
         ur_fail('Could not reach UptimeRobot' . ($e ? ': ' . preg_replace('/^.*?: /', '', $e['message']) : '.'));
@@ -267,7 +283,7 @@ function ur_call($method, $fields, $key) {
         'Cache-Control: no-cache',
     ], $body);
     if ($status === 429) {
-        return [null, 'UptimeRobot is limiting requests from this account. Wait a minute and try again.'];
+        return [null, UR_LIMITED];
     }
     $data = json_decode($resp, true);
     if (!is_array($data)) {
@@ -338,7 +354,7 @@ function ur_mcp(&$cfg, $tool, $args, $retried = false) {
         return ur_mcp($cfg, $tool, $args, true);
     }
     if ($status === 429) {
-        return [null, 'UptimeRobot is limiting requests from this account. Wait a minute and try again.'];
+        return [null, UR_LIMITED];
     }
     // the answer is plain JSON or a server-sent event with the JSON on a data: line
     $data = json_decode($resp, true);
@@ -367,7 +383,7 @@ function ur_mcp(&$cfg, $tool, $args, $retried = false) {
     }
     if (!empty($r['isError'])) {
         if (stripos($text, 'rate limit') !== false) {
-            return [null, 'UptimeRobot is limiting requests from this account. Wait a minute and try again.'];
+            return [null, UR_LIMITED];
         }
         // the tool errors are written for chat: drop the markdown
         $text = trim(preg_replace('/[*_`#]+|\x{26A0}\x{FE0F}?/u', '', $text));
@@ -387,6 +403,9 @@ function ur_v2_bars($m) {
         if ((int) ($l['type'] ?? 0) === 1 && isset($l['datetime'])) {
             $down[] = [(int) $l['datetime'], (int) $l['datetime'] + max(60, (int) ($l['duration'] ?? 0))];
         }
+    }
+    if (in_array((int) ($m['status'] ?? 0), [8, 9], true)) {
+        $down[] = [$now - 60, $now];
     }
     return ur_bars($down, (int) ($m['create_datetime'] ?? 0), $now);
 }
@@ -455,8 +474,11 @@ function ur_fetch(&$cfg, $ids) {
                     $found[(int) $m['id']] = ur_norm_mcp($m);
                 }
             }
-            if (empty($r['hasMore']) || !is_numeric($r['nextCursor'] ?? null)) {
+            if (empty($r['hasMore'])) {
                 return [$found, null];
+            }
+            if (!is_numeric($r['nextCursor'] ?? null)) {
+                return [null, 'UptimeRobot did not say how to load the rest of your monitors.'];
             }
             $cursor = (int) $r['nextCursor'];
         }
@@ -496,8 +518,11 @@ function ur_fetch_all(&$cfg) {
                     $all[] = ur_norm_mcp($m);
                 }
             }
-            if (empty($r['hasMore']) || !is_numeric($r['nextCursor'] ?? null)) {
+            if (empty($r['hasMore'])) {
                 return [$all, null];
+            }
+            if (!is_numeric($r['nextCursor'] ?? null)) {
+                return [null, 'UptimeRobot did not say how to load the rest of your monitors.'];
             }
             $cursor = (int) $r['nextCursor'];
         }
@@ -573,12 +598,31 @@ function ur_contacts(&$cfg) {
 }
 
 // the settings Reset copies to the new monitor: [settings, error]
-// type HTTP or KEYWORD, url, name, interval, timeout and the keyword fields
+// type, url, name, interval, timeout, the keyword fields and, with the sign-in, the method (GET or HEAD),
+// redirects, SSL check, accepted status codes, tags and the expiry reminders.
+// 'blocked' is set when the monitor has something that can't be read back (header values, a request body):
+// such a monitor is not reset here.
 function ur_settings(&$cfg, $id) {
     if ($cfg['auth'] === 'oauth') {
         [$d, $err] = ur_mcp($cfg, 'get-monitor-details', ['monitorId' => (int) $id]);
         if ($err !== null) {
             return [null, $err];
+        }
+        $method = strtoupper((string) ($d['httpMethodType'] ?? ''));
+        $blocked = null;
+        if (!empty($d['customHttpHeaderNames'])) {
+            $blocked = 'This monitor sends custom HTTP headers, and their values can not be read back.';
+        } elseif (!in_array(strtoupper((string) ($d['authType'] ?? 'NONE')), ['', 'NONE'], true)) {
+            $blocked = 'This monitor signs in to the site, and its login can not be read back.';
+        } elseif ($method !== '' && $method !== 'GET' && $method !== 'HEAD') {
+            $blocked = 'This monitor sends a ' . $method . ' request, and its body can not be read back.';
+        }
+        $tags = [];
+        foreach ((array) ($d['tags'] ?? []) as $t) {
+            $t = is_array($t) ? ($t['name'] ?? '') : $t;
+            if (is_string($t) && $t !== '') {
+                $tags[] = $t;
+            }
         }
         return [[
             'type' => strtoupper((string) ($d['type'] ?? '')),
@@ -589,15 +633,31 @@ function ur_settings(&$cfg, $id) {
             'keywordType' => (string) ($d['keywordType'] ?? ''),
             'keywordValue' => (string) ($d['keywordValue'] ?? ''),
             'keywordCaseType' => (int) ($d['keywordCaseType'] ?? 0),
+            'method' => $method,
+            'follow' => isset($d['followRedirections']) ? (bool) $d['followRedirections'] : null,
+            'ssl' => isset($d['checkSSLErrors']) ? (bool) $d['checkSSLErrors'] : null,
+            'codes' => array_values(array_filter((array) ($d['successHttpResponseCodes'] ?? []), 'is_string')),
+            'tags' => $tags,
+            'sslReminder' => !empty($d['sslExpirationReminder']),
+            'domainReminder' => !empty($d['domainExpirationReminder']),
+            'blocked' => $blocked,
         ], null];
     }
-    [$data, $err] = ur_call('getMonitors', ['monitors' => (string) (int) $id, 'timeout' => '1'], $cfg['api_key']);
+    [$data, $err] = ur_call('getMonitors', ['monitors' => (string) (int) $id, 'timeout' => '1', 'http_request_details' => 'true', 'custom_http_headers' => '1'], $cfg['api_key']);
     if ($err !== null) {
         return [null, $err];
     }
     $m = $data['monitors'][0] ?? null;
     if (!$m) {
         return [null, 'The monitor is not in UptimeRobot anymore.'];
+    }
+    $blocked = null;
+    if (!empty($m['custom_http_headers'])) {
+        $blocked = 'This monitor sends custom HTTP headers, which are not copied.';
+    } elseif ((string) ($m['http_username'] ?? '') !== '') {
+        $blocked = 'This monitor signs in with a username and password, which can not be read back.';
+    } elseif ((int) ($m['http_method'] ?? 0) > 2) {
+        $blocked = 'This monitor sends a request with a body, which is not copied.';
     }
     return [[
         'type' => ['1' => 'HTTP', '2' => 'KEYWORD'][(string) ($m['type'] ?? '')] ?? 'OTHER',
@@ -608,12 +668,15 @@ function ur_settings(&$cfg, $id) {
         'keywordType' => ['1' => 'ALERT_EXISTS', '2' => 'ALERT_NOT_EXISTS'][(string) ($m['keyword_type'] ?? '')] ?? '',
         'keywordValue' => (string) ($m['keyword_value'] ?? ''),
         'keywordCaseType' => (int) ($m['keyword_case_type'] ?? 0),
+        'blocked' => $blocked,
     ], null];
 }
 
 // [new monitor id, error]; $set as from ur_settings, or just url and name for a plain HTTP monitor
 // without an interval the account's default applies; every active alert contact is notified
-function ur_create(&$cfg, $set, $contacts = null) {
+// $basic leaves out the extra settings (method, redirects, SSL check, status codes, tags, reminders),
+// for a second try when UptimeRobot refuses them on this plan
+function ur_create(&$cfg, $set, $contacts = null, $basic = false) {
     if ($contacts === null) {
         [$contacts, $err] = ur_contacts($cfg);
         if ($err !== null) {
@@ -632,9 +695,32 @@ function ur_create(&$cfg, $set, $contacts = null) {
             $args['timeout'] = $timeout;
         }
         if ($type === 'KEYWORD') {
-            $args['keywordType'] = $set['keywordType'] === 'ALERT_EXISTS' ? 'ALERT_EXISTS' : 'ALERT_NOT_EXISTS';
-            $args['keywordValue'] = $set['keywordValue'];
-            $args['keywordCaseType'] = $set['keywordCaseType'] ? 1 : 0;
+            $args['keywordType'] = ($set['keywordType'] ?? '') === 'ALERT_EXISTS' ? 'ALERT_EXISTS' : 'ALERT_NOT_EXISTS';
+            $args['keywordValue'] = (string) ($set['keywordValue'] ?? '');
+            $args['keywordCaseType'] = !empty($set['keywordCaseType']) ? 1 : 0;
+        }
+        if (!$basic) {
+            if (in_array($set['method'] ?? '', ['GET', 'HEAD'], true)) {
+                $args['httpMethodType'] = $set['method'];
+            }
+            if (isset($set['follow'])) {
+                $args['followRedirections'] = (bool) $set['follow'];
+            }
+            if (isset($set['ssl'])) {
+                $args['checkSSLErrors'] = (bool) $set['ssl'];
+            }
+            if (!empty($set['codes']) && is_array($set['codes'])) {
+                $args['successHttpResponseCodes'] = array_values(array_filter($set['codes'], 'is_string'));
+            }
+            if (!empty($set['tags']) && is_array($set['tags'])) {
+                $args['tagNames'] = array_values(array_filter($set['tags'], 'is_string'));
+            }
+            if (!empty($set['sslReminder'])) {
+                $args['sslExpirationReminder'] = true;
+            }
+            if (!empty($set['domainReminder'])) {
+                $args['domainExpirationReminder'] = true;
+            }
         }
         if ($contacts) {
             $args['assignedAlertContacts'] = array_map(fn($c) => ['alertContactId' => $c, 'threshold' => 0, 'recurrence' => 0], $contacts);
@@ -653,15 +739,44 @@ function ur_create(&$cfg, $set, $contacts = null) {
         $args['timeout'] = (string) $timeout;
     }
     if ($type === 'KEYWORD') {
-        $args['keyword_type'] = $set['keywordType'] === 'ALERT_EXISTS' ? '1' : '2';
-        $args['keyword_value'] = $set['keywordValue'];
-        $args['keyword_case_type'] = $set['keywordCaseType'] ? '1' : '0';
+        $args['keyword_type'] = ($set['keywordType'] ?? '') === 'ALERT_EXISTS' ? '1' : '2';
+        $args['keyword_value'] = (string) ($set['keywordValue'] ?? '');
+        $args['keyword_case_type'] = !empty($set['keywordCaseType']) ? '1' : '0';
     }
     if ($contacts) {
         $args['alert_contacts'] = implode('-', array_map(fn($c) => $c . '_0_0', $contacts));
     }
     [$data, $err] = ur_call('newMonitor', $args, $cfg['api_key']);
     return $err !== null ? [0, $err] : [(int) ($data['monitor']['id'] ?? 0), null];
+}
+
+// ur_create that waits out a rate limit (two waits of 20 seconds) and, when UptimeRobot refuses
+// the extra settings, tries once more without them: [new id, error, true when the extras were left out]
+function ur_create_patient(&$cfg, $set, $contacts) {
+    if ($contacts === null) {
+        [$contacts, $err] = ur_contacts($cfg);
+        if ($err !== null) {
+            return [0, 'Could not read your alert contacts: ' . $err, false];
+        }
+    }
+    $basic = false;
+    $waits = 0;
+    while (true) {
+        [$id, $err] = ur_create($cfg, $set, $contacts, $basic);
+        if ($err === null && $id > 0) {
+            return [$id, null, $basic];
+        }
+        if ($err === UR_LIMITED && $waits < 2) {
+            $waits++;
+            sleep(20);
+            continue;
+        }
+        if ($err !== UR_LIMITED && !$basic && $cfg['auth'] === 'oauth') {
+            $basic = true;
+            continue;
+        }
+        return [0, $err ?? 'no monitor ID came back', $basic];
+    }
 }
 
 // error or null
@@ -806,6 +921,7 @@ function ur_same_url($a, $b) {
 function ur_revoke($cfg) {
     $o = $cfg['oauth'] ?? [];
     $ok = true;
+    $GLOBALS['ur_soft'] = true; // UptimeRobot being unreachable must not stop a disconnect
     foreach (['refresh_token', 'access_token'] as $kind) {
         if (!empty($o[$kind])) {
             [$status] = ur_form(UR_OAUTH . 'revoke', [
@@ -817,5 +933,6 @@ function ur_revoke($cfg) {
             $ok = $ok && $status >= 200 && $status < 300;
         }
     }
+    $GLOBALS['ur_soft'] = false;
     return $ok;
 }

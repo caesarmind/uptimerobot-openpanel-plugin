@@ -13,8 +13,9 @@ function uptimeRobot(actionBase) {
     uptime: false, // show the uptime columns
     domains: [],
     monitors: [],
-    others: [],
-    dialog: null,  // the open confirm dialog: {title, text, ok, danger}    // monitors made on the UptimeRobot dashboard, with the host they watch
+    others: [],    // monitors made on the UptimeRobot dashboard, with the host they watch
+    unfinished: [], // domains whose Reset deleted the monitor and could not make the new one
+    dialog: null,  // the open confirm dialog: {title, text, ok, danger}
     schemes: {},   // domain -> https or http, for sites that are off
     pending: {},   // domain -> true while its switch is working
     message: '',
@@ -75,6 +76,7 @@ function uptimeRobot(actionBase) {
       if (!this.account.connected) {
         this.monitors = [];
         this.others = [];
+        this.unfinished = [];
         return;
       }
       await this.reloadList();
@@ -85,6 +87,7 @@ function uptimeRobot(actionBase) {
       const [, list] = await Promise.all([this.loadDomains(), this.must('list')]);
       this.monitors = list.monitors || [];
       this.others = list.others || [];
+      this.unfinished = list.unfinished || [];
       this.uptime = !!list.uptime;
     },
 
@@ -126,11 +129,11 @@ function uptimeRobot(actionBase) {
       return this.monitorOf(domain) || this.external(domain)[0] || null;
     },
 
-    // on because of a monitor made on the dashboard: the switch can't change it
     pathOf(m) {
       try { const u = new URL(m.url); return (u.port ? ':' + u.port : '') + (u.pathname === '/' ? '' : u.pathname); } catch (e) { return ''; }
     },
 
+    // on because of a monitor made on the dashboard: the switch can't change it
     locked(domain) {
       return !this.monitorOf(domain) && this.external(domain).length > 0;
     },
@@ -255,6 +258,12 @@ function uptimeRobot(actionBase) {
         text: 'This monitor was made in UptimeRobot, not here. Turning it off hands it back to the UptimeRobot dashboard: it keeps running and still counts toward your monitor limit. To delete it and free the slot, click Manage here first, then turn the site off.',
         ok: 'Turn off',
       })) return;
+      if (m && !m.adopted && !await this.ask({
+        title: 'Turn off ' + domain + '?',
+        text: 'The monitor for ' + m.url + ' is deleted in UptimeRobot, with its checks, incidents and uptime history. That frees a slot in your monitor limit.',
+        ok: 'Turn off and delete',
+        danger: true,
+      })) return;
       this.pending[domain] = true;
       this.busy = true;
       this.error = this.message = '';
@@ -267,7 +276,9 @@ function uptimeRobot(actionBase) {
           const scheme = this.schemes[domain] === 'http' ? 'http' : 'https';
           const r = await this.must('enable', { domain, scheme });
           if (!r.adopted) this.used(1);
-          this.say(r.adopted ? 'UptimeRobot already had a monitor for ' + scheme + '://' + domain + ', it is shown here now.' : 'Monitoring ' + scheme + '://' + domain + '. The first check runs within a few minutes.');
+          this.say(r.restored ? 'The monitor for ' + domain + ' is made again with its saved settings.' + (r.basic ? ' UptimeRobot refused some of them: check the method, status codes and tags on the dashboard.' : '')
+            : r.adopted ? 'UptimeRobot already had a monitor for ' + scheme + '://' + domain + ', it is shown here now.'
+            : 'Monitoring ' + scheme + '://' + domain + '. The first check runs within a few minutes.');
         }
       } catch (e) {
         this.error = e.message;
@@ -330,13 +341,14 @@ function uptimeRobot(actionBase) {
       if (!m || m.adopted || !UR_ID_RE.test(String(m.id))) return;
       if (!await this.ask({
         title: 'Reset ' + domain + '?',
-        text: 'The monitor is deleted and a new one is made for ' + m.url + ' with the same type, keyword, interval and timeout. Its past checks, incidents and uptime are gone for good. The new monitor notifies all your active alert contacts.',
+        text: 'The monitor is deleted and a new one is made for ' + m.url + ' with the same type, keyword, interval, timeout, status codes and tags. Its past checks, incidents and uptime are gone for good. The new monitor notifies all your active alert contacts; a login, regions and maintenance windows set on the dashboard are not copied.',
         ok: 'Reset',
         danger: true,
       })) return;
       await this.rowAction(domain, async () => {
-        await this.must('reset', { monitor_id: String(m.id) });
-        this.say('The history of ' + domain + ' starts over. The first check runs within a few minutes.');
+        const r = await this.must('reset', { monitor_id: String(m.id) });
+        this.say('The history of ' + domain + ' starts over. The first check runs within a few minutes.' +
+          (r.basic ? ' UptimeRobot refused some of the old settings: check the method, status codes and tags on the dashboard.' : ''));
       });
     },
 

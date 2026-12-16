@@ -44,9 +44,12 @@ unset($cfg['pending']);
 ur_save($cfg);
 
 // creating and deleting monitors needs "Full access" on the consent screen
+// the token answer names the scope it was given; the account says the same when it can be read
+$scope = ' ' . (string) ($t['scope'] ?? '') . ' ';
+$readonly = strpos($scope, ' mcp:read ') !== false && strpos($scope, ' mcp:full ') === false;
 [$u, $err] = ur_mcp($cfg, 'get-user', []);
 $level = $u['account']['accessLevel'] ?? 'full';
-if ($err === null && $level !== 'full') {
+if ($readonly || ($err === null && $level !== 'full')) {
     ur_revoke($cfg);
     ur_forget_config();
     ur_fail('You picked Read-only on the UptimeRobot screen. Connect again and choose Full access, it is needed to create and delete monitors.');
