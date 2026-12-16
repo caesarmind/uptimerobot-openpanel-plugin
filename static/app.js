@@ -252,7 +252,7 @@ function uptimeRobot(actionBase) {
       const m = this.monitorOf(domain);
       if (m && m.adopted && !await this.ask({
         title: 'Turn off ' + domain + '?',
-        text: 'This monitor was made in UptimeRobot, not here. Turning it off hands it back to the UptimeRobot dashboard; the monitor keeps running.',
+        text: 'This monitor was made in UptimeRobot, not here. Turning it off hands it back to the UptimeRobot dashboard: it keeps running and still counts toward your monitor limit. To delete it and free the slot, click Manage here first, then turn the site off.',
         ok: 'Turn off',
       })) return;
       this.pending[domain] = true;
