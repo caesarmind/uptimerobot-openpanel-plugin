@@ -10,7 +10,7 @@ Adds a **Monitoring** page to the OpenPanel user panel (2.0.35 or newer). The us
 - **Off** deletes the monitor. A monitor made by hand on the UptimeRobot dashboard is never deleted from here.
 - A domain that a dashboard monitor already watches shows as on, marked **Made in UptimeRobot**, with its status and link. Matching goes by host, so `https://www.example.com/health.php` counts for `example.com`. Its switch is locked. **Manage here** hands it to the page unchanged: from then on its switch deletes it and Reset works on it.
 - **Reset** starts a site's history over: it deletes the monitor and makes a new one with the same address, type (HTTP or keyword), keyword, interval and timeout, notifying all active alert contacts. Past checks, incidents and uptime are gone. Only for monitors the page manages.
-- Each monitored site shows its status (Up, Down, Seems down, Paused, Pending) and its uptime for 24 hours, 7 days and 30 days, with a link to the monitor in UptimeRobot. Alerts, check intervals and status pages are set up on the UptimeRobot dashboard.
+- Each monitored site shows its status (Up, Down, Seems down, Paused, Pending) its uptime for 24 hours, 7 days and 30 days, and the last 24 hours as one bar an hour (red when the site was down in that hour, grey before the monitor existed), with a link to the monitor in UptimeRobot. Alerts, check intervals and status pages are set up on the UptimeRobot dashboard.
 - When a monitored domain is deleted from the account, the page lists it under "Domains that no longer exist" with **Delete monitor** and **Keep**. Nothing is deleted on its own, since a domain can be missing for a moment while the web server is switched.
 
 ## Install

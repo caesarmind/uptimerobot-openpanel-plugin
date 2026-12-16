@@ -75,3 +75,10 @@
 .ur-mini:disabled { opacity: .5; cursor: not-allowed; }
 .dark .ur-mini { border-color: #374151; }
 .dark .ur-mini:hover { background: #1f2937; }
+
+.ur-bars { display: inline-flex; gap: 2px; align-items: center; }
+.ur-bars i { display: block; width: 3px; height: 14px; border-radius: 2px; }
+.ur-bar-u { background: #22c55e; }
+.ur-bar-d { background: #ef4444; }
+.ur-bar-n { background: #d1d5db; }
+.dark .ur-bar-n { background: #4b5563; }

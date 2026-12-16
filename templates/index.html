@@ -126,7 +126,14 @@
                     <span x-show="shown(d) && (shown(d) || {}).since" class="ml-1 whitespace-nowrap text-xs text-gray-500" x-text="'{{.T.Get "for"}} ' + ((shown(d) || {}).since || '')"></span>
                     <span x-show="!shown(d)" class="text-gray-400 dark:text-gray-600">{{.T.Get "Off"}}</span>
                   </td>
-                  <td x-show="uptime" class="ur-num" x-text="pct(shown(d), 'day')"></td>
+                  <td x-show="uptime" class="ur-num">
+                    <div class="flex items-center justify-end gap-2">
+                      <span x-show="barsOf(shown(d))" class="ur-bars" :title="barsTitle(shown(d))" aria-hidden="true">
+                        <template x-for="(b, i) in barsOf(shown(d)).split('')" :key="i"><i :class="'ur-bar-' + b"></i></template>
+                      </span>
+                      <span x-text="pct(shown(d), 'day')"></span>
+                    </div>
+                  </td>
                   <td x-show="uptime" class="ur-num" x-text="pct(shown(d), 'week')"></td>
                   <td x-show="uptime" class="ur-num" x-text="pct(shown(d), 'month')"></td>
                   <td class="text-right whitespace-nowrap">

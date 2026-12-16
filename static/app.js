@@ -133,6 +133,17 @@ function uptimeRobot(actionBase) {
       return { 0: 'paused', 1: 'pending', 2: 'up', 8: 'seems', 9: 'down' }[s] || 'pending';
     },
 
+    // the last 24 hours, one bar an hour: "u" up, "d" down in that hour, "n" no data
+    barsOf(m) {
+      const b = m && m.uptime && typeof m.uptime.bars === 'string' ? m.uptime.bars : '';
+      return /^[udn]{24}$/.test(b) ? b : '';
+    },
+
+    barsTitle(m) {
+      const n = (this.barsOf(m).match(/d/g) || []).length;
+      return n ? 'Down in ' + n + (n === 1 ? ' hour' : ' hours') + ' of the last 24' : 'Up every hour of the last 24';
+    },
+
     pct(m, period) {
       const v = m && m.uptime ? m.uptime[period] : null;
       if (v === null || v === undefined) return m ? '-' : '';

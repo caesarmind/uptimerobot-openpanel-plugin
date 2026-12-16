@@ -379,6 +379,18 @@ function ur_mcp(&$cfg, $tool, $args, $retried = false) {
 
 // ---- one interface for both ways in ----
 
+// bars from v2 logs: type 1 is a down log, its duration in seconds (an open one has the time so far)
+function ur_v2_bars($m) {
+    $now = time();
+    $down = [];
+    foreach ((array) $m['logs'] as $l) {
+        if ((int) ($l['type'] ?? 0) === 1 && isset($l['datetime'])) {
+            $down[] = [(int) $l['datetime'], (int) $l['datetime'] + max(60, (int) ($l['duration'] ?? 0))];
+        }
+    }
+    return ur_bars($down, (int) ($m['create_datetime'] ?? 0), $now);
+}
+
 function ur_norm_v2($m) {
     $ratios = array_pad(explode('-', (string) ($m['custom_uptime_ratio'] ?? '')), 3, '');
     $num = fn($v) => is_numeric($v) ? (float) $v : null;
@@ -387,7 +399,8 @@ function ur_norm_v2($m) {
         'url' => (string) ($m['url'] ?? ''),
         'name' => (string) ($m['friendly_name'] ?? ''),
         'status' => (int) ($m['status'] ?? 1),
-        'uptime' => ['day' => $num($ratios[0]), 'week' => $num($ratios[1]), 'month' => $num($ratios[2]), 'all' => $num($m['all_time_uptime_ratio'] ?? null)],
+        'uptime' => ['day' => $num($ratios[0]), 'week' => $num($ratios[1]), 'month' => $num($ratios[2]), 'all' => $num($m['all_time_uptime_ratio'] ?? null),
+            'bars' => isset($m['logs']) ? ur_v2_bars($m) : null],
         'since' => '',
     ];
 }
@@ -494,6 +507,9 @@ function ur_fetch_all(&$cfg) {
         [$data, $err] = ur_call('getMonitors', [
             'custom_uptime_ratios' => '1-7-30',
             'all_time_uptime_ratio' => '1',
+            'logs' => '1',
+            'logs_start_date' => (string) (time() - 86400 - 3600),
+            'logs_end_date' => (string) time(),
             'offset' => (string) $offset,
             'limit' => '50',
         ], $cfg['api_key']);
@@ -658,6 +674,30 @@ function ur_delete(&$cfg, $id) {
     return $err;
 }
 
+// the last 24 hours as 24 one-hour bars, oldest first, like the bars on the UptimeRobot dashboard:
+// "n" no data (the monitor didn't exist yet), "d" down at some point in that hour, "u" up
+// $down: list of [start, end] unix times; $born: creation time or 0 when not known
+function ur_bars($down, $born, $now) {
+    $bars = '';
+    for ($i = 23; $i >= 0; $i--) {
+        $to = $now - $i * 3600;
+        $from = $to - 3600;
+        if ($born && $to <= $born) {
+            $bars .= 'n';
+            continue;
+        }
+        $hit = false;
+        foreach ($down as [$a, $b]) {
+            if ($a < $to && $b > $from) {
+                $hit = true;
+                break;
+            }
+        }
+        $bars .= $hit ? 'd' : 'u';
+    }
+    return $bars;
+}
+
 // "1d 2h 31m 45s" -> seconds
 function ur_seconds($text) {
     $n = 0;
@@ -725,7 +765,13 @@ function ur_mcp_uptime(&$cfg, $ids) {
             $out[$id] = null;
             continue;
         }
-        $u = ['all' => null];
+        $spans = [];
+        foreach ($inc['list'] as [$mid, $start, $secs, $open]) {
+            if ($mid === (int) $id) {
+                $spans[] = [$start, $open ? $now : $start + $secs];
+            }
+        }
+        $u = ['all' => null, 'bars' => ur_bars($spans, (int) $born[$id], $now)];
         foreach (['day' => 86400, 'week' => 604800, 'month' => 2592000] as $key => $len) {
             $from = max($now - $len, (int) $born[$id]);
             $span = $now - $from;
