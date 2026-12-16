@@ -152,6 +152,16 @@
       </div>
     </div>
   </div>
+  <div x-show="dialog" x-cloak class="ur-dialog-backdrop" @click.self="answer(false)" @keydown.escape.window="dialog && answer(false)">
+    <div class="ur-dialog" role="alertdialog" aria-modal="true" aria-labelledby="ur-dialog-title" aria-describedby="ur-dialog-text">
+      <h2 id="ur-dialog-title" class="text-base font-semibold text-gray-900 dark:text-gray-50" x-text="dialog ? dialog.title : ''"></h2>
+      <p id="ur-dialog-text" class="mt-2 text-sm/6 text-gray-600 dark:text-gray-400" x-text="dialog ? dialog.text : ''"></p>
+      <div class="mt-6 flex justify-end gap-2">
+        <button type="button" class="ur-btn" @click="answer(false)">{{.T.Get "Cancel"}}</button>
+        <button type="button" x-ref="dialogOk" class="ur-btn" :class="dialog && dialog.danger ? 'ur-btn-solid-danger' : 'ur-btn-primary'" @click="answer(true)" x-text="dialog ? dialog.ok : ''"></button>
+      </div>
+    </div>
+  </div>
 </section>
 <script src="{{.Plugin.Static "app.js"}}"></script>
 {{end}}

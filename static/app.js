@@ -13,7 +13,8 @@ function uptimeRobot(actionBase) {
     uptime: false, // show the uptime columns
     domains: [],
     monitors: [],
-    others: [],    // monitors made on the UptimeRobot dashboard, with the host they watch
+    others: [],
+    dialog: null,  // the open confirm dialog: {title, text, ok, danger}    // monitors made on the UptimeRobot dashboard, with the host they watch
     schemes: {},   // domain -> https or http, for sites that are off
     pending: {},   // domain -> true while its switch is working
     message: '',
@@ -42,6 +43,21 @@ function uptimeRobot(actionBase) {
       if (data.ok && j && j.ok) return j;
       if (j && j.error) throw new Error(j.error);
       throw new Error(data.error || (data.output || '').trim() || 'The command failed.');
+    },
+
+    // an in-page confirm dialog instead of the browser's: resolves true for the main button
+    ask(opts) {
+      if (this.dialog) this.answer(false);
+      return new Promise(resolve => {
+        this.dialog = { title: opts.title || '', text: opts.text || '', ok: opts.ok || 'OK', danger: !!opts.danger, resolve };
+        this.$nextTick(() => { const b = this.$refs.dialogOk; if (b) b.focus(); });
+      });
+    },
+
+    answer(yes) {
+      const d = this.dialog;
+      this.dialog = null;
+      if (d) d.resolve(!!yes);
     },
 
     async init() {
@@ -210,8 +226,13 @@ function uptimeRobot(actionBase) {
 
     async disconnect() {
       const n = this.monitors.length;
-      if (!confirm('Disconnect UptimeRobot? ' + (this.account.auth === 'oauth' ? 'This panel loses access to your UptimeRobot account.' : 'The saved key is deleted from this account.') +
-          (n ? ' The ' + n + ' monitor(s) stay in UptimeRobot and keep running; delete them there if you no longer need them.' : ''))) return;
+      if (!await this.ask({
+        title: 'Disconnect UptimeRobot?',
+        text: (this.account.auth === 'oauth' ? 'This panel loses access to your UptimeRobot account.' : 'The saved key is deleted from this account.') +
+          (n ? ' The ' + n + (n === 1 ? ' monitor stays' : ' monitors stay') + ' in UptimeRobot and keep running; delete them there if you no longer need them.' : ''),
+        ok: 'Disconnect',
+        danger: true,
+      })) return;
       this.busy = true;
       this.error = this.message = '';
       try {
@@ -229,7 +250,11 @@ function uptimeRobot(actionBase) {
       if (!UR_DOMAIN_RE.test(domain)) { this.error = 'Invalid domain: ' + domain; return; }
       if (this.locked(domain)) return;
       const m = this.monitorOf(domain);
-      if (m && m.adopted && !confirm('This monitor was made in UptimeRobot, not here. Turning it off hands it back to the UptimeRobot dashboard; the monitor keeps running.')) return;
+      if (m && m.adopted && !await this.ask({
+        title: 'Turn off ' + domain + '?',
+        text: 'This monitor was made in UptimeRobot, not here. Turning it off hands it back to the UptimeRobot dashboard; the monitor keeps running.',
+        ok: 'Turn off',
+      })) return;
       this.pending[domain] = true;
       this.busy = true;
       this.error = this.message = '';
@@ -284,7 +309,11 @@ function uptimeRobot(actionBase) {
     async takeOver(domain) {
       const m = this.shown(domain);
       if (!m || !UR_DOMAIN_RE.test(domain) || !UR_ID_RE.test(String(m.id))) return;
-      if (!confirm('Manage the monitor for ' + m.url + ' from this page? It stays as it is. From now on, turning ' + domain + ' off deletes it in UptimeRobot, and Reset can start its history over.')) return;
+      if (!await this.ask({
+        title: 'Manage ' + domain + ' here?',
+        text: 'The monitor for ' + m.url + ' stays as it is. From now on, turning ' + domain + ' off deletes it in UptimeRobot, and Reset can start its history over.',
+        ok: 'Manage here',
+      })) return;
       await this.rowAction(domain, async () => {
         await this.must('takeover', { domain, monitor_id: String(m.id) });
         this.say(domain + ' is managed here now.');
@@ -299,7 +328,12 @@ function uptimeRobot(actionBase) {
     async reset(domain) {
       const m = this.monitorOf(domain);
       if (!m || m.adopted || !UR_ID_RE.test(String(m.id))) return;
-      if (!confirm('Start the history of ' + domain + ' over?\n\nThe monitor is deleted and a new one is made for ' + m.url + ' with the same type, keyword, interval and timeout. Its past checks, incidents and uptime are gone for good. The new monitor notifies all your active alert contacts.')) return;
+      if (!await this.ask({
+        title: 'Reset ' + domain + '?',
+        text: 'The monitor is deleted and a new one is made for ' + m.url + ' with the same type, keyword, interval and timeout. Its past checks, incidents and uptime are gone for good. The new monitor notifies all your active alert contacts.',
+        ok: 'Reset',
+        danger: true,
+      })) return;
       await this.rowAction(domain, async () => {
         await this.must('reset', { monitor_id: String(m.id) });
         this.say('The history of ' + domain + ' starts over. The first check runs within a few minutes.');
@@ -308,7 +342,12 @@ function uptimeRobot(actionBase) {
 
     async remove(m) {
       if (!UR_ID_RE.test(String(m.id))) return;
-      if (!m.adopted && !confirm('Delete the monitor for ' + (m.url || m.domain) + ' in UptimeRobot?')) return;
+      if (!m.adopted && !await this.ask({
+        title: 'Delete this monitor?',
+        text: 'The monitor for ' + (m.url || m.domain) + ' is deleted in UptimeRobot, with its history.',
+        ok: 'Delete',
+        danger: true,
+      })) return;
       await this.act('disable', m, r => r.deleted ? 'The monitor for ' + m.domain + ' is deleted.' : m.domain + ' is off this page, its monitor stays in UptimeRobot.');
     },
 

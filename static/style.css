@@ -82,3 +82,11 @@
 .ur-bar-d { background: #ef4444; }
 .ur-bar-n { background: #d1d5db; }
 .dark .ur-bar-n { background: #4b5563; }
+
+.ur-dialog-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 1rem; background: rgb(3 7 18 / .5); backdrop-filter: blur(2px); }
+.ur-dialog { width: 100%; max-width: 28rem; border-radius: .5rem; border: 1px solid #e5e7eb; background: #fff; padding: 1.5rem; box-shadow: 0 20px 25px -5px rgb(0 0 0 / .15), 0 8px 10px -6px rgb(0 0 0 / .1); }
+.dark .ur-dialog { border-color: #1f2937; background: #030712; }
+.ur-btn-solid-danger { border-color: #dc2626; background: #dc2626; color: #fff; }
+.ur-btn-solid-danger:hover { background: #b91c1c; }
+.dark .ur-btn-solid-danger { border-color: #dc2626; background: #dc2626; color: #fff; }
+.dark .ur-btn-solid-danger:hover { background: #b91c1c; }
