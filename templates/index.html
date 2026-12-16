@@ -95,39 +95,42 @@
                 <tr>
                   <td>
                     <div class="flex items-center gap-2">
-                      <select x-show="!monitorOf(d)" x-model="schemes[d]" class="ur-scheme" :disabled="busy" aria-label="{{.T.Get "Protocol"}}">
+                      <select x-show="!shown(d)" x-model="schemes[d]" class="ur-scheme" :disabled="busy" aria-label="{{.T.Get "Protocol"}}">
                         <option value="https">https://</option>
                         <option value="http">http://</option>
                       </select>
-                      <span x-show="monitorOf(d)" class="text-gray-500" x-text="(monitorOf(d) || {}).url ? monitorOf(d).url.split('://')[0] + '://' : ''"></span>
+                      <span x-show="shown(d)" class="text-gray-500" x-text="(shown(d) || {}).url ? shown(d).url.split('://')[0] + '://' : ''"></span>
                       <span class="font-medium text-gray-900 dark:text-gray-50" x-text="d"></span>
+                      <span x-show="locked(d) && pathOf(shown(d))" x-cloak class="text-xs text-gray-500" x-text="pathOf(shown(d))"></span>
                     </div>
                   </td>
                   <td>
-                    <button type="button" role="switch" class="ur-switch" :aria-checked="!!monitorOf(d)"
+                    <button type="button" role="switch" class="ur-switch" :aria-checked="!!shown(d)"
                             :aria-label="'{{.T.Get "Monitor"}} ' + d"
-                            :disabled="busy || pending[d] || (!monitorOf(d) && limitReached())"
+                            :disabled="busy || pending[d] || locked(d) || (!shown(d) && limitReached())"
+                            :title="locked(d) ? '{{.T.Get "Made on the UptimeRobot dashboard, change it there."}}' : null"
                             @click="toggle(d)"><span></span></button>
                     <span x-show="pending[d]" x-cloak class="ml-2 text-xs text-gray-500">{{.T.Get "Working..."}}</span>
+                    <span x-show="locked(d)" x-cloak class="ml-2 text-xs text-gray-500">{{.T.Get "Made in UptimeRobot"}}<span x-show="external(d).length > 1" x-text="' (+' + (external(d).length - 1) + ')'"></span></span>
                   </td>
                   <td>
-                    <template x-if="monitorOf(d)">
-                      <span class="ur-badge" :class="'ur-badge-' + statusKey(monitorOf(d).status)">
-                        <span x-show="statusKey(monitorOf(d).status) === 'up'">{{.T.Get "Up"}}</span>
-                        <span x-show="statusKey(monitorOf(d).status) === 'down'">{{.T.Get "Down"}}</span>
-                        <span x-show="statusKey(monitorOf(d).status) === 'seems'">{{.T.Get "Seems down"}}</span>
-                        <span x-show="statusKey(monitorOf(d).status) === 'paused'">{{.T.Get "Paused"}}</span>
-                        <span x-show="statusKey(monitorOf(d).status) === 'pending'">{{.T.Get "Pending"}}</span>
+                    <template x-if="shown(d)">
+                      <span class="ur-badge" :class="'ur-badge-' + statusKey(shown(d).status)">
+                        <span x-show="statusKey(shown(d).status) === 'up'">{{.T.Get "Up"}}</span>
+                        <span x-show="statusKey(shown(d).status) === 'down'">{{.T.Get "Down"}}</span>
+                        <span x-show="statusKey(shown(d).status) === 'seems'">{{.T.Get "Seems down"}}</span>
+                        <span x-show="statusKey(shown(d).status) === 'paused'">{{.T.Get "Paused"}}</span>
+                        <span x-show="statusKey(shown(d).status) === 'pending'">{{.T.Get "Pending"}}</span>
                       </span>
                     </template>
-                    <span x-show="monitorOf(d) && (monitorOf(d) || {}).since" class="ml-1 text-xs text-gray-500" x-text="'{{.T.Get "for"}} ' + ((monitorOf(d) || {}).since || '')"></span>
-                    <span x-show="!monitorOf(d)" class="text-gray-400 dark:text-gray-600">{{.T.Get "Off"}}</span>
+                    <span x-show="shown(d) && (shown(d) || {}).since" class="ml-1 text-xs text-gray-500" x-text="'{{.T.Get "for"}} ' + ((shown(d) || {}).since || '')"></span>
+                    <span x-show="!shown(d)" class="text-gray-400 dark:text-gray-600">{{.T.Get "Off"}}</span>
                   </td>
-                  <td x-show="uptime" class="ur-num" x-text="pct(monitorOf(d), 'day')"></td>
-                  <td x-show="uptime" class="ur-num" x-text="pct(monitorOf(d), 'week')"></td>
-                  <td x-show="uptime" class="ur-num" x-text="pct(monitorOf(d), 'month')"></td>
+                  <td x-show="uptime" class="ur-num" x-text="pct(shown(d), 'day')"></td>
+                  <td x-show="uptime" class="ur-num" x-text="pct(shown(d), 'week')"></td>
+                  <td x-show="uptime" class="ur-num" x-text="pct(shown(d), 'month')"></td>
                   <td class="text-right">
-                    <a x-show="monitorOf(d)" :href="(monitorOf(d) || {}).dashboard" target="_blank" rel="noopener" class="ur-a whitespace-nowrap text-xs">{{.T.Get "Open in UptimeRobot"}}</a>
+                    <a x-show="shown(d)" :href="(shown(d) || {}).dashboard" target="_blank" rel="noopener" class="ur-a whitespace-nowrap text-xs">{{.T.Get "Open in UptimeRobot"}}</a>
                   </td>
                 </tr>
               </template>
@@ -135,7 +138,7 @@
           </table>
         </div>
 
-        <p class="mt-3 text-xs text-gray-500">{{.T.Get "Turning a site off deletes its monitor in UptimeRobot. Monitors you made on the UptimeRobot dashboard are never deleted from here: if one already watches the same address it is shown here, and turning it off only takes it off this page."}}</p>
+        <p class="mt-3 text-xs text-gray-500">{{.T.Get "Turning a site off deletes its monitor in UptimeRobot. Monitors you made on the UptimeRobot dashboard are never deleted from here: a site one of them already watches shows as on, marked Made in UptimeRobot, and you change it on the dashboard."}}</p>
         <p class="mt-1 text-xs text-gray-500">{{.T.Get "Set up alert contacts, check intervals and status pages on the"}} <a href="https://dashboard.uptimerobot.com/" target="_blank" rel="noopener" class="ur-a">{{.T.Get "UptimeRobot dashboard"}}</a>.</p>
       </div>
     </div>

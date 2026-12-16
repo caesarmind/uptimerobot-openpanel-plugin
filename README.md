@@ -7,7 +7,8 @@ Adds a **Monitoring** page to the OpenPanel user panel (2.0.35 or newer). The us
 ![Connecting an account](screenshot-connect.jpg)
 
 - **On** creates an HTTP(S) monitor for `https://<domain>` (or `http://`) in UptimeRobot. If a monitor for that address already exists, it's shown here instead of creating a second one.
-- **Off** deletes the monitor. A monitor made by hand on the UptimeRobot dashboard is never deleted from here: turning it off only takes it off this page.
+- **Off** deletes the monitor. A monitor made by hand on the UptimeRobot dashboard is never deleted from here.
+- A domain that a dashboard monitor already watches shows as on, marked **Made in UptimeRobot**, with its status and link. Matching goes by host, so `https://www.example.com/health.php` counts for `example.com`. Its switch is locked: change that monitor on the dashboard.
 - Each monitored site shows its status (Up, Down, Seems down, Paused, Pending) and its uptime for 24 hours, 7 days and 30 days, with a link to the monitor in UptimeRobot. Alerts, check intervals and status pages are set up on the UptimeRobot dashboard.
 - When a monitored domain is deleted from the account, the page lists it under "Domains that no longer exist" with **Delete monitor** and **Keep**. Nothing is deleted on its own, since a domain can be missing for a moment while the web server is switched.
 
@@ -51,7 +52,7 @@ Plugins can only run commands in the user's own containers, so every action is a
 | `oauth_finish` | `code`, `state` | checks the state and swaps the code for tokens; refused after 15 minutes |
 | `connect` | `api_key` | checks the key with UptimeRobot and saves it only if it can create monitors |
 | `disconnect` | none | revokes the sign-in or deletes the saved key; the monitors stay in UptimeRobot |
-| `list` | none | the monitors this plugin manages, with status and (with a key) uptime |
+| `list` | none | every monitor on the account: the ones this plugin manages, and the rest with the host they watch, with status and (with a key) uptime |
 | `enable` | `domain`, `scheme` | creates a monitor, or adopts an existing one for the same URL |
 | `disable` | `monitor_id` | deletes a monitor the plugin created; an adopted one is only taken off the list |
 | `forget` | `monitor_id` | takes a monitor off the list and leaves it in UptimeRobot (the **Keep** button) |

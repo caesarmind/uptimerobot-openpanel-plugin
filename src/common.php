@@ -457,6 +457,55 @@ function ur_fetch(&$cfg, $ids) {
     return [$found, null];
 }
 
+// every monitor on the account, normalized: [list, error]
+function ur_fetch_all(&$cfg) {
+    $all = [];
+    if ($cfg['auth'] === 'oauth') {
+        $cursor = null;
+        for ($page = 0; $page < 20; $page++) {
+            [$r, $err] = ur_mcp($cfg, 'list-monitors', $cursor === null ? ['limit' => 100] : ['limit' => 100, 'cursor' => $cursor]);
+            if ($err !== null) {
+                return [null, $err];
+            }
+            foreach ((array) ($r['monitors'] ?? []) as $m) {
+                if (isset($m['id'])) {
+                    $all[] = ur_norm_mcp($m);
+                }
+            }
+            if (empty($r['hasMore']) || !is_numeric($r['nextCursor'] ?? null)) {
+                return [$all, null];
+            }
+            $cursor = (int) $r['nextCursor'];
+        }
+        return [null, 'This UptimeRobot account has too many monitors to list.'];
+    }
+    for ($offset = 0; $offset < 2000; $offset += 50) {
+        [$data, $err] = ur_call('getMonitors', [
+            'custom_uptime_ratios' => '1-7-30',
+            'all_time_uptime_ratio' => '1',
+            'offset' => (string) $offset,
+            'limit' => '50',
+        ], $cfg['api_key']);
+        if ($err !== null) {
+            return [null, $err];
+        }
+        $got = array_filter((array) ($data['monitors'] ?? []), fn($m) => isset($m['id']));
+        foreach ($got as $m) {
+            $all[] = ur_norm_v2($m);
+        }
+        if (count($got) < 50 || $offset + 50 >= (int) ($data['pagination']['total'] ?? 0)) {
+            return [$all, null];
+        }
+    }
+    return [null, 'This UptimeRobot account has too many monitors to list.'];
+}
+
+// the host a monitor watches, lowercase and without www., to match it to a domain
+function ur_host($url) {
+    $h = strtolower((string) parse_url((string) $url, PHP_URL_HOST));
+    return str_starts_with($h, 'www.') ? substr($h, 4) : $h;
+}
+
 // monitors whose URL or name contains the domain: [list, error]
 function ur_search(&$cfg, $domain) {
     if ($cfg['auth'] === 'oauth') {

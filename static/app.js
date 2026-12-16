@@ -13,6 +13,7 @@ function uptimeRobot(actionBase) {
     uptime: false, // uptime percentages come only with an API key
     domains: [],
     monitors: [],
+    others: [],    // monitors made on the UptimeRobot dashboard, with the host they watch
     schemes: {},   // domain -> https or http, for sites that are off
     pending: {},   // domain -> true while its switch is working
     message: '',
@@ -57,6 +58,7 @@ function uptimeRobot(actionBase) {
       this.account = await this.must('status');
       if (!this.account.connected) {
         this.monitors = [];
+        this.others = [];
         return;
       }
       await this.reloadList();
@@ -66,6 +68,7 @@ function uptimeRobot(actionBase) {
     async reloadList() {
       const [, list] = await Promise.all([this.loadDomains(), this.must('list')]);
       this.monitors = list.monitors || [];
+      this.others = list.others || [];
       this.uptime = !!list.uptime;
     },
 
@@ -95,6 +98,25 @@ function uptimeRobot(actionBase) {
 
     monitorOf(domain) {
       return this.monitors.find(m => m.domain === domain) || null;
+    },
+
+    // dashboard monitors that watch this domain (any path, with or without www.)
+    external(domain) {
+      return this.others.filter(m => m.host === domain);
+    },
+
+    // what the row shows: the plugin's monitor, else the first dashboard monitor for the domain
+    shown(domain) {
+      return this.monitorOf(domain) || this.external(domain)[0] || null;
+    },
+
+    // on because of a monitor made on the dashboard: the switch can't change it
+    pathOf(m) {
+      try { const u = new URL(m.url); return (u.port ? ':' + u.port : '') + (u.pathname === '/' ? '' : u.pathname); } catch (e) { return ''; }
+    },
+
+    locked(domain) {
+      return !this.monitorOf(domain) && this.external(domain).length > 0;
     },
 
     // monitors whose domain is not on the account anymore; never deleted on their own,
@@ -194,8 +216,9 @@ function uptimeRobot(actionBase) {
 
     async toggle(domain) {
       if (!UR_DOMAIN_RE.test(domain)) { this.error = 'Invalid domain: ' + domain; return; }
+      if (this.locked(domain)) return;
       const m = this.monitorOf(domain);
-      if (m && m.adopted && !confirm('This monitor was made in UptimeRobot, not here. Turning it off only takes it off this page, the monitor keeps running in UptimeRobot.')) return;
+      if (m && m.adopted && !confirm('This monitor was made in UptimeRobot, not here. Turning it off hands it back to the UptimeRobot dashboard; the monitor keeps running.')) return;
       this.pending[domain] = true;
       this.busy = true;
       this.error = this.message = '';
