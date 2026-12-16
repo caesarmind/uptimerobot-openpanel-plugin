@@ -15,7 +15,7 @@
   </div>
 
   <div class="px-4 pb-8 sm:px-6 lg:px-8">
-    <div class="max-w-5xl">
+    <div class="max-w-6xl">
       <p x-show="loading" class="text-sm text-gray-500">{{.T.Get "Loading..."}}</p>
 
       <div x-show="error" x-cloak role="alert" class="ur-alert ur-alert-error mb-4 whitespace-pre-wrap text-sm" x-text="error"></div>
@@ -123,7 +123,7 @@
                         <span x-show="statusKey(shown(d).status) === 'pending'">{{.T.Get "Pending"}}</span>
                       </span>
                     </template>
-                    <span x-show="shown(d) && (shown(d) || {}).since" class="ml-1 text-xs text-gray-500" x-text="'{{.T.Get "for"}} ' + ((shown(d) || {}).since || '')"></span>
+                    <span x-show="shown(d) && (shown(d) || {}).since" class="ml-1 whitespace-nowrap text-xs text-gray-500" x-text="'{{.T.Get "for"}} ' + ((shown(d) || {}).since || '')"></span>
                     <span x-show="!shown(d)" class="text-gray-400 dark:text-gray-600">{{.T.Get "Off"}}</span>
                   </td>
                   <td x-show="uptime" class="ur-num" x-text="pct(shown(d), 'day')"></td>
