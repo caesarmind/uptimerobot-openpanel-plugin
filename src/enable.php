@@ -35,5 +35,6 @@ if ($id <= 0) {
     ur_fail('UptimeRobot did not return the new monitor ID.');
 }
 $cfg['monitors'][$domain] = ['id' => $id, 'url' => $url, 'adopted' => false, 'created' => gmdate('Y-m-d H:i')];
+$cfg['born'][$id] = time();
 ur_save($cfg);
 ur_out(['domain' => $domain, 'id' => $id, 'adopted' => false]);

@@ -27,13 +27,21 @@ foreach ($cfg['monitors'] as $domain => $m) {
         'dashboard' => ur_dashboard($m['id']),
     ];
 }
-if ($changed) {
-    ur_save($cfg);
-}
 $others = [];
 foreach ($all as $r) {
     if (!isset($mine[$r['id']]) && ($host = ur_host($r['url'])) !== '') {
         $others[] = $r + ['host' => $host, 'dashboard' => ur_dashboard($r['id'])];
     }
 }
-ur_out(['monitors' => $out, 'others' => $others, 'dropped' => $changed, 'uptime' => $cfg['auth'] === 'key']);
+if ($cfg['auth'] === 'oauth') {
+    // the MCP server has no uptime ratios: work them out from the incidents
+    $up = ur_mcp_uptime($cfg, array_merge(array_column($out, 'id'), array_column($others, 'id')));
+    $add = fn($row) => ['uptime' => $up[$row['id']] ?? null] + $row;
+    $out = array_map($add, $out);
+    $others = array_map($add, $others);
+    $changed = true;
+}
+if ($changed) {
+    ur_save($cfg);
+}
+ur_out(['monitors' => $out, 'others' => $others, 'uptime' => true]);

@@ -32,7 +32,7 @@ The user needs an UptimeRobot account; the free plan has 50 monitors checked eve
 - **Connect with UptimeRobot** (the default). The user signs in on uptimerobot.com, sees "OpenPanel Monitoring wants to access your UptimeRobot account" with the panel's address, picks **Full access** and is sent back to the page. Nothing to copy. If they pick Read-only, the plugin revokes the sign-in and asks again.
 - **Use an API key instead**. The user pastes the **Main API key** from **Integrations & API > API**. Read-only and monitor-specific keys are refused, since they can't create or delete monitors.
 
-With a key the page also shows uptime for 24 hours, 7 days and 30 days. With the sign-in it shows the status and how long the site has been in it ("Up for 4h 20m"), because the sign-in only works with UptimeRobot's MCP server, which has no per-monitor uptime figures.
+Both show uptime for 24 hours, 7 days and 30 days. With a key the figures come straight from UptimeRobot. The sign-in only works with UptimeRobot's MCP server, which has no per-monitor uptime figures, so the plugin works them out from the downtime incidents of the last 30 days, over the part of each window the monitor existed. That is how UptimeRobot counts too, and the figures match its dashboard. Each monitor's creation date is looked up once (three per page load) and kept; until then its cells show "-". The incident list is reused for a minute, to stay under the rate limit.
 
 **Disconnect** revokes the sign-in at UptimeRobot; with a key it deletes the saved key. Either way the monitors stay in UptimeRobot. UptimeRobot has no dashboard screen for connected apps: a sign-in that was never disconnected here ends when the user changes their UptimeRobot password.
 
@@ -52,7 +52,7 @@ Plugins can only run commands in the user's own containers, so every action is a
 | `oauth_finish` | `code`, `state` | checks the state and swaps the code for tokens; refused after 15 minutes |
 | `connect` | `api_key` | checks the key with UptimeRobot and saves it only if it can create monitors |
 | `disconnect` | none | revokes the sign-in or deletes the saved key; the monitors stay in UptimeRobot |
-| `list` | none | every monitor on the account: the ones this plugin manages, and the rest with the host they watch, with status and (with a key) uptime |
+| `list` | none | every monitor on the account: the ones this plugin manages, and the rest with the host they watch, with status and uptime |
 | `enable` | `domain`, `scheme` | creates a monitor, or adopts an existing one for the same URL |
 | `disable` | `monitor_id` | deletes a monitor the plugin created; an adopted one is only taken off the list |
 | `forget` | `monitor_id` | takes a monitor off the list and leaves it in UptimeRobot (the **Keep** button) |
@@ -66,7 +66,7 @@ Keys, tokens and sign-in codes are never printed: not in the page, not in action
 - **Sign-in:** OAuth with dynamic client registration and PKCE at `https://mcp.uptimerobot.com/mcp/oauth/`. Those tokens only work on UptimeRobot's MCP server (`https://mcp.uptimerobot.com/mcp`), so the plugin calls its tools (`get-user`, `list-monitors`, `create-monitor`, `delete-monitor`) over plain JSON-RPC. Access tokens last an hour; refresh tokens work once, so each new one is saved under the lock before anything else happens.
 - **API key:** API v2 (`https://api.uptimerobot.com/v2/`). v3 is newer, but it has no call that returns uptime for many monitors at once: the page would need three requests per monitor, and the free plan allows 10 requests a minute. v2 returns everything in one `getMonitors` call. v2 is documented as legacy with no end date announced. The one v3 call is the read-only key check in `connect`: it tries to edit monitor 0, which doesn't exist, and a read-only key gets error `003-001` before UptimeRobot looks for the monitor.
 
-Both count against the same UptimeRobot rate limit (10 requests a minute on the free plan). A page load uses two, a switch three. The requests carry their own User-Agent, because UptimeRobot's Cloudflare refuses some clients without one.
+Both count against the same UptimeRobot rate limit (10 requests a minute on the free plan). A page load uses two with a key, three or four with the sign-in; a switch a few more. The requests carry their own User-Agent, because UptimeRobot's Cloudflare refuses some clients without one.
 
 ## Development
 

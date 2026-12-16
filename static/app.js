@@ -10,7 +10,7 @@ function uptimeRobot(actionBase) {
     account: { connected: false },
     key: '',
     showKey: false,
-    uptime: false, // uptime percentages come only with an API key
+    uptime: false, // show the uptime columns
     domains: [],
     monitors: [],
     others: [],    // monitors made on the UptimeRobot dashboard, with the host they watch

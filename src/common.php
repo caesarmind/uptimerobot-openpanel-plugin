@@ -120,6 +120,16 @@ function ur_load() {
         }
     }
     $cfg['monitors'] = $monitors;
+    $born = [];
+    foreach ((array) ($cfg['born'] ?? []) as $id => $t) {
+        if (is_numeric($id) && is_numeric($t)) {
+            $born[(int) $id] = (int) $t;
+        }
+    }
+    $cfg['born'] = $born;
+    if (!is_array($cfg['incidents'] ?? null)) {
+        unset($cfg['incidents']);
+    }
     foreach ([$cfg['api_key'] ?? '', $cfg['oauth']['access_token'] ?? '', $cfg['oauth']['refresh_token'] ?? '',
               $cfg['oauth']['client_secret'] ?? '', $cfg['pending']['client_secret'] ?? '', $cfg['pending']['verifier'] ?? ''] as $s) {
         ur_secret($s);
@@ -158,7 +168,8 @@ function ur_lock() {
 function ur_save($cfg) {
     ur_mkdir();
     $out = [];
-    foreach (['auth', 'api_key', 'oauth', 'pending', 'email'] as $k) {
+    // born: monitor id -> creation time; incidents: the last downtime list and when it was read
+    foreach (['auth', 'api_key', 'oauth', 'pending', 'email', 'born', 'incidents'] as $k) {
         if (isset($cfg[$k]) && $cfg[$k] !== '' && $cfg[$k] !== []) {
             $out[$k] = $cfg[$k];
         }
@@ -537,6 +548,96 @@ function ur_delete(&$cfg, $id) {
     }
     [, $err] = ur_call('deleteMonitor', ['id' => (string) $id], $cfg['api_key']);
     return $err;
+}
+
+// "1d 2h 31m 45s" -> seconds
+function ur_seconds($text) {
+    $n = 0;
+    preg_match_all('/([0-9]+)\s*([dhms])/', (string) $text, $mm, PREG_SET_ORDER);
+    foreach ($mm as $x) {
+        $n += (int) $x[1] * ['d' => 86400, 'h' => 3600, 'm' => 60, 's' => 1][$x[2]];
+    }
+    return $n;
+}
+
+// Uptime for 24 hours, 7 days and 30 days, for the sign-in, whose MCP server has no ratios.
+// Worked out from the downtime incidents of the last 30 days, over the part of each window
+// the monitor existed, as UptimeRobot does. A monitor whose creation date isn't known yet
+// gets null (three dates are looked up per call, then kept). Changes $cfg; the caller saves.
+// Returns monitor id -> ['day' => %, 'week' => %, 'month' => %, 'all' => null]
+function ur_mcp_uptime(&$cfg, $ids) {
+    $now = time();
+    $inc = $cfg['incidents'] ?? null;
+    if (!is_array($inc) || !isset($inc['at'], $inc['list']) || $now - (int) $inc['at'] > 60 || $inc['at'] > $now) {
+        $list = [];
+        $cursor = null;
+        for ($page = 0; $page < 10; $page++) {
+            $args = ['timeRange' => '30d', 'type' => 'Downtime', 'limit' => 100];
+            if ($cursor !== null) {
+                $args['cursor'] = $cursor;
+            }
+            [$r, $err] = ur_mcp($cfg, 'list-incidents', $args);
+            if ($err !== null) {
+                return [];
+            }
+            foreach ((array) ($r['incidents'] ?? []) as $i) {
+                $start = strtotime((string) ($i['startedAt'] ?? ''));
+                if (!isset($i['monitorId']) || !$start) {
+                    continue;
+                }
+                // [monitor, start, seconds down, still going]
+                $list[] = [(int) $i['monitorId'], $start, ur_seconds($i['duration'] ?? ''), strcasecmp((string) ($i['status'] ?? ''), 'Resolved') !== 0];
+            }
+            if (empty($r['hasMore']) || empty($r['nextCursor'])) {
+                break;
+            }
+            $cursor = $r['nextCursor'];
+        }
+        $cfg['incidents'] = $inc = ['at' => $now, 'list' => $list];
+    }
+
+    $born = $cfg['born'] ?? [];
+    $asked = 0;
+    foreach ($ids as $id) {
+        if (!isset($born[$id]) && $asked < 3) {
+            $asked++;
+            [$d, $err] = ur_mcp($cfg, 'get-monitor-details', ['monitorId' => (int) $id]);
+            $t = $err === null ? strtotime((string) ($d['createDateTime'] ?? '')) : false;
+            if ($t) {
+                $born[$id] = $t;
+            }
+        }
+    }
+    $born = array_intersect_key($born, array_flip($ids)); // forget deleted monitors
+    $cfg['born'] = $born;
+
+    $out = [];
+    foreach ($ids as $id) {
+        if (!isset($born[$id])) {
+            $out[$id] = null;
+            continue;
+        }
+        $u = ['all' => null];
+        foreach (['day' => 86400, 'week' => 604800, 'month' => 2592000] as $key => $len) {
+            $from = max($now - $len, (int) $born[$id]);
+            $span = $now - $from;
+            if ($span < 60) {
+                $u[$key] = null;
+                continue;
+            }
+            $down = 0;
+            foreach ($inc['list'] as [$mid, $start, $secs, $open]) {
+                if ($mid !== (int) $id) {
+                    continue;
+                }
+                $end = $open ? $now : $start + $secs;
+                $down += max(0, min($end, $now) - max($start, $from));
+            }
+            $u[$key] = round(max(0, 100 * (1 - $down / $span)), 3);
+        }
+        $out[$id] = $u;
+    }
+    return $out;
 }
 
 function ur_dashboard($id) {
