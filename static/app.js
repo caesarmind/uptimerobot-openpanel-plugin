@@ -9,6 +9,8 @@ function uptimeRobot(actionBase) {
     busy: false,
     account: { connected: false },
     key: '',
+    showKey: false,
+    uptime: false, // uptime percentages come only with an API key
     domains: [],
     monitors: [],
     schemes: {},   // domain -> https or http, for sites that are off
@@ -43,6 +45,7 @@ function uptimeRobot(actionBase) {
 
     async init() {
       try {
+        await this.finishSignIn();
         await this.refresh();
       } catch (e) {
         this.error = e.message;
@@ -63,6 +66,7 @@ function uptimeRobot(actionBase) {
     async reloadList() {
       const [, list] = await Promise.all([this.loadDomains(), this.must('list')]);
       this.monitors = list.monitors || [];
+      this.uptime = !!list.uptime;
     },
 
     used(delta) {
@@ -118,6 +122,40 @@ function uptimeRobot(actionBase) {
       this.error = '';
     },
 
+    // "Connect with UptimeRobot": the user signs in on uptimerobot.com and comes back to this page with a code
+    async signIn() {
+      this.busy = true;
+      this.error = this.message = '';
+      try {
+        const r = await this.must('oauth_start', { redirect_uri: location.origin + location.pathname.replace(/\/+$/, '') });
+        if (!/^https:\/\/mcp\.uptimerobot\.com\//.test(r.url || '')) throw new Error('UptimeRobot did not return a sign-in address.');
+        location.href = r.url;
+        return; // the page is leaving
+      } catch (e) {
+        this.error = e.message;
+      }
+      this.busy = false;
+    },
+
+    async finishSignIn() {
+      const q = new URLSearchParams(location.search);
+      if (!q.has('code') && !q.has('error')) return;
+      // take the code out of the address bar and the history right away
+      history.replaceState(null, '', location.pathname);
+      if (q.get('error')) {
+        this.error = q.get('error') === 'access_denied'
+          ? 'The UptimeRobot sign-in was cancelled. Nothing was connected.'
+          : 'UptimeRobot did not finish the sign-in: ' + (q.get('error_description') || q.get('error'));
+        return;
+      }
+      try {
+        const r = await this.must('oauth_finish', { code: q.get('code') || '', state: q.get('state') || '' });
+        this.say('Connected' + (r.email ? ' as ' + r.email : '') + '. Turn on the sites you want to monitor.');
+      } catch (e) {
+        this.error = e.message;
+      }
+    },
+
     async connect() {
       const key = this.key.trim();
       if (!UR_KEY_RE.test(key)) {
@@ -139,14 +177,15 @@ function uptimeRobot(actionBase) {
 
     async disconnect() {
       const n = this.monitors.length;
-      if (!confirm('Disconnect UptimeRobot? The saved key is deleted from this account.' +
+      if (!confirm('Disconnect UptimeRobot? ' + (this.account.auth === 'oauth' ? 'This panel loses access to your UptimeRobot account.' : 'The saved key is deleted from this account.') +
           (n ? ' The ' + n + ' monitor(s) stay in UptimeRobot and keep running; delete them there if you no longer need them.' : ''))) return;
       this.busy = true;
       this.error = this.message = '';
       try {
-        await this.must('disconnect');
+        const r = await this.must('disconnect');
         await this.refresh();
-        this.say(n ? 'Disconnected. Your monitors are still in UptimeRobot.' : 'Disconnected.');
+        this.say((n ? 'Disconnected. Your monitors are still in UptimeRobot.' : 'Disconnected.') +
+          (r.revoked === false ? ' UptimeRobot did not confirm that the sign-in was revoked; change your UptimeRobot password to end it for sure.' : ''));
       } catch (e) {
         this.error = e.message;
       }

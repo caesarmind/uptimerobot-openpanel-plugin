@@ -15,10 +15,10 @@ if ($domain === null) {
 
 $deleted = false;
 if (!$cfg['monitors'][$domain]['adopted']) {
-    [, $err] = ur_call('deleteMonitor', ['id' => (string) $id], $cfg['api_key']);
+    $err = ur_delete($cfg, $id);
     if ($err !== null) {
         // already gone from UptimeRobot is fine, anything else keeps it on the list
-        [$found, $err2] = ur_fetch($cfg['api_key'], [$id]);
+        [$found, $err2] = ur_fetch($cfg, [$id]);
         if ($err2 !== null || isset($found[$id])) {
             ur_fail('UptimeRobot could not delete the monitor: ' . $err);
         }

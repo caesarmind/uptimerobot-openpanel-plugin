@@ -23,6 +23,10 @@ PATTERNS = {
     "api_key": r"[A-Za-z0-9_-]{10,128}",
     "monitor_id": r"[0-9]{1,15}",
     "scheme": r"(https|http)",
+    # this page's own address, UptimeRobot sends the user back to it after the sign-in
+    "redirect_uri": r"(https|http)://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?/plugins/uptimerobot",
+    "code": r"[A-Za-z0-9._~+/=-]{8,512}",
+    "state": r"[A-Za-z0-9_-]{16,64}",
 }
 
 
@@ -48,6 +52,8 @@ actions = {
         "timeout": 10,
     },
     "status": php("status"),
+    "oauth_start": php("oauth_start", ["redirect_uri"]),
+    "oauth_finish": php("oauth_finish", ["code", "state"], timeout=60),
     "connect": php("connect", ["api_key"]),
     "disconnect": php("disconnect"),
     "list": php("list", timeout=60),

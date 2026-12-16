@@ -14,25 +14,23 @@ if (isset($cfg['monitors'][$domain])) {
 }
 
 // a monitor for this URL may exist already, made on the dashboard or before a disconnect
-[$data, $err] = ur_call('getMonitors', ['search' => $domain, 'limit' => '50'], $cfg['api_key']);
+[$existing, $err] = ur_search($cfg, $domain);
 if ($err !== null) {
     ur_fail('Could not check your existing monitors: ' . $err);
 }
 $taken = array_column($cfg['monitors'], 'id');
-foreach ((array) ($data['monitors'] ?? []) as $m) {
-    if (isset($m['id']) && ur_same_url($m['url'] ?? '', $url) && !in_array((int) $m['id'], $taken, true)) {
-        $cfg['monitors'][$domain] = ['id' => (int) $m['id'], 'url' => $url, 'adopted' => true, 'created' => gmdate('Y-m-d H:i')];
+foreach ($existing as $m) {
+    if (ur_same_url($m['url'], $url) && !in_array($m['id'], $taken, true)) {
+        $cfg['monitors'][$domain] = ['id' => $m['id'], 'url' => $url, 'adopted' => true, 'created' => gmdate('Y-m-d H:i')];
         ur_save($cfg);
-        ur_out(['domain' => $domain, 'id' => (int) $m['id'], 'adopted' => true]);
+        ur_out(['domain' => $domain, 'id' => $m['id'], 'adopted' => true]);
     }
 }
 
-// no interval: the account's default applies (5 minutes on the free plan)
-[$data, $err] = ur_call('newMonitor', ['type' => '1', 'url' => $url, 'friendly_name' => $domain], $cfg['api_key']);
+[$id, $err] = ur_create($cfg, $url, $domain);
 if ($err !== null) {
     ur_fail('UptimeRobot could not create the monitor: ' . $err);
 }
-$id = (int) ($data['monitor']['id'] ?? 0);
 if ($id <= 0) {
     ur_fail('UptimeRobot did not return the new monitor ID.');
 }

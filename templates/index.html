@@ -7,7 +7,8 @@
       <p class="mt-1 text-sm text-gray-500 max-w-3xl">{{.T.Get "Get alerted when a website goes down. Your UptimeRobot account checks each site you turn on here from outside this server."}}</p>
     </div>
     <div x-show="account.connected" x-cloak class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-gray-500">
-      <span>{{.T.Get "UptimeRobot account"}}: <span class="font-medium text-gray-900 dark:text-gray-50" x-text="account.email || '-'"></span></span>
+      <span>{{.T.Get "UptimeRobot account"}}: <span class="font-medium text-gray-900 dark:text-gray-50" x-text="account.email || '-'"></span>
+        <span class="text-gray-400" x-text="account.auth === 'key' ? '({{.T.Get "API key"}})' : '({{.T.Get "signed in"}})'"></span></span>
       <span x-show="account.monitor_limit">{{.T.Get "Monitors used"}}: <span class="font-medium text-gray-900 dark:text-gray-50" x-text="account.monitors_used + ' / ' + account.monitor_limit"></span></span>
       <button type="button" class="ur-btn" @click="disconnect()" :disabled="busy">{{.T.Get "Disconnect"}}</button>
     </div>
@@ -25,24 +26,33 @@
       </div>
 
       <!-- not connected -->
-      <form x-show="!loading && !account.connected" x-cloak class="grid grid-cols-1 gap-x-8 gap-y-6 md:grid-cols-3" @submit.prevent="connect()">
+      <div x-show="!loading && !account.connected" x-cloak class="grid grid-cols-1 gap-x-8 gap-y-6 md:grid-cols-3">
         <div>
           <h2 class="font-semibold text-gray-900 dark:text-gray-50">{{.T.Get "Connect UptimeRobot"}}</h2>
           <p class="mt-1 text-sm/6 text-gray-500">{{.T.Get "Use your own UptimeRobot account. The free plan has 50 monitors that check every 5 minutes. Alerts, contacts and status pages are set up in UptimeRobot."}}</p>
           <p class="mt-2 text-sm/6 text-gray-500"><a href="https://uptimerobot.com/" target="_blank" rel="noopener" class="ur-a">{{.T.Get "Create a free account"}}</a></p>
         </div>
         <div class="md:col-span-2">
-          <label for="ur-key" class="block text-sm font-medium text-gray-900 dark:text-gray-50">{{.T.Get "Main API key"}}</label>
-          <input id="ur-key" type="password" x-model="key" required autocomplete="off" spellcheck="false" maxlength="128" class="ur-input mt-2 font-mono">
-          <p class="mt-2 text-xs text-gray-500">{{.T.Get "In UptimeRobot open Integrations & API, then API, and create or copy the Main API key. A read-only or monitor-specific key can't create monitors."}}</p>
+          <button type="button" class="ur-btn ur-btn-primary ur-btn-lg" @click="signIn()" :disabled="busy">
+            <span x-show="!busy">{{.T.Get "Connect with UptimeRobot"}}</span><span x-show="busy" x-cloak>{{.T.Get "Working..."}}</span>
+          </button>
+          <p class="mt-2 text-xs text-gray-500">{{.T.Get "You sign in on uptimerobot.com and approve access for this panel, then come back here. Pick Full access: it is needed to create and delete monitors."}}</p>
           <p class="mt-2 text-xs text-gray-500">{{.T.Get "Privacy: the names of the domains you turn on are sent to UptimeRobot (uptimerobot.com), which then checks those sites from its own servers. Nothing is sent for domains that stay off."}}</p>
-          <div class="mt-4 flex justify-end">
-            <button type="submit" class="ur-btn ur-btn-primary" :disabled="busy">
-              <span x-show="!busy">{{.T.Get "Connect"}}</span><span x-show="busy" x-cloak>{{.T.Get "Checking the key..."}}</span>
-            </button>
-          </div>
+
+          <button type="button" class="ur-link mt-6" @click="showKey = !showKey" :aria-expanded="showKey">
+            <span x-text="showKey ? '−' : '+'"></span> {{.T.Get "Use an API key instead"}}
+          </button>
+          <form x-show="showKey" x-cloak class="mt-3" @submit.prevent="connect()">
+            <label for="ur-key" class="block text-sm font-medium text-gray-900 dark:text-gray-50">{{.T.Get "Main API key"}}</label>
+            <div class="mt-2 flex gap-2">
+              <input id="ur-key" type="password" x-model="key" required autocomplete="off" spellcheck="false" maxlength="128" class="ur-input font-mono">
+              <button type="submit" class="ur-btn" :disabled="busy">{{.T.Get "Connect"}}</button>
+            </div>
+            <p class="mt-2 text-xs text-gray-500">{{.T.Get "On the UptimeRobot dashboard open Integrations & API, click API and copy the Main API key. A read-only or monitor-specific key can't create monitors. With a key the page also shows uptime for 24 hours, 7 days and 30 days."}}
+              <a href="https://dashboard.uptimerobot.com/integrations" target="_blank" rel="noopener" class="ur-a">{{.T.Get "Open Integrations & API"}}</a></p>
+          </form>
         </div>
-      </form>
+      </div>
 
       <!-- connected -->
       <div x-show="!loading && account.connected" x-cloak>
@@ -74,9 +84,9 @@
                 <th scope="col">{{.T.Get "Domain"}}</th>
                 <th scope="col">{{.T.Get "Monitor"}}</th>
                 <th scope="col">{{.T.Get "Status"}}</th>
-                <th scope="col" class="ur-num">24 h</th>
-                <th scope="col" class="ur-num">7 d</th>
-                <th scope="col" class="ur-num">30 d</th>
+                <th x-show="uptime" scope="col" class="ur-num">24 h</th>
+                <th x-show="uptime" scope="col" class="ur-num">7 d</th>
+                <th x-show="uptime" scope="col" class="ur-num">30 d</th>
                 <th scope="col"><span class="sr-only">{{.T.Get "Links"}}</span></th>
               </tr>
             </thead>
@@ -110,11 +120,12 @@
                         <span x-show="statusKey(monitorOf(d).status) === 'pending'">{{.T.Get "Pending"}}</span>
                       </span>
                     </template>
+                    <span x-show="monitorOf(d) && (monitorOf(d) || {}).since" class="ml-1 text-xs text-gray-500" x-text="'{{.T.Get "for"}} ' + ((monitorOf(d) || {}).since || '')"></span>
                     <span x-show="!monitorOf(d)" class="text-gray-400 dark:text-gray-600">{{.T.Get "Off"}}</span>
                   </td>
-                  <td class="ur-num" x-text="pct(monitorOf(d), 'day')"></td>
-                  <td class="ur-num" x-text="pct(monitorOf(d), 'week')"></td>
-                  <td class="ur-num" x-text="pct(monitorOf(d), 'month')"></td>
+                  <td x-show="uptime" class="ur-num" x-text="pct(monitorOf(d), 'day')"></td>
+                  <td x-show="uptime" class="ur-num" x-text="pct(monitorOf(d), 'week')"></td>
+                  <td x-show="uptime" class="ur-num" x-text="pct(monitorOf(d), 'month')"></td>
                   <td class="text-right">
                     <a x-show="monitorOf(d)" :href="(monitorOf(d) || {}).dashboard" target="_blank" rel="noopener" class="ur-a whitespace-nowrap text-xs">{{.T.Get "Open in UptimeRobot"}}</a>
                   </td>

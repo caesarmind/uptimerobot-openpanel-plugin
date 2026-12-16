@@ -1,8 +1,10 @@
 # UptimeRobot plugin for OpenPanel
 
-Adds a **Monitoring** page to the OpenPanel user panel (2.0.35 or newer). The user connects their own [UptimeRobot](https://uptimerobot.com/) account once, then turns monitoring on or off per domain.
+Adds a **Monitoring** page to the OpenPanel user panel (2.0.35 or newer). The user connects their own [UptimeRobot](https://uptimerobot.com/) account with one click, then turns monitoring on or off per domain.
 
 ![Monitoring page](screenshot.jpg)
+
+![Connecting an account](screenshot-connect.jpg)
 
 - **On** creates an HTTP(S) monitor for `https://<domain>` (or `http://`) in UptimeRobot. If a monitor for that address already exists, it's shown here instead of creating a second one.
 - **Off** deletes the monitor. A monitor made by hand on the UptimeRobot dashboard is never deleted from here: turning it off only takes it off this page.
@@ -22,13 +24,20 @@ git clone https://github.com/caesarmind/uptimerobot-openpanel-plugin /etc/openpa
 podman restart openpanel
 ```
 
-## What the user needs
+## Connecting an account
 
-An UptimeRobot account (the free plan has 50 monitors at a 5 minute interval) and its **Main API key**: in UptimeRobot, open **Integrations & API**, then **API**. Read-only and monitor-specific keys are refused, since they can't create or delete monitors.
+The user needs an UptimeRobot account; the free plan has 50 monitors checked every 5 minutes. There are two ways to connect it:
+
+- **Connect with UptimeRobot** (the default). The user signs in on uptimerobot.com, sees "OpenPanel Monitoring wants to access your UptimeRobot account" with the panel's address, picks **Full access** and is sent back to the page. Nothing to copy. If they pick Read-only, the plugin revokes the sign-in and asks again.
+- **Use an API key instead**. The user pastes the **Main API key** from **Integrations & API > API**. Read-only and monitor-specific keys are refused, since they can't create or delete monitors.
+
+With a key the page also shows uptime for 24 hours, 7 days and 30 days. With the sign-in it shows the status and how long the site has been in it ("Up for 4h 20m"), because the sign-in only works with UptimeRobot's MCP server, which has no per-monitor uptime figures.
+
+**Disconnect** revokes the sign-in at UptimeRobot; with a key it deletes the saved key. Either way the monitors stay in UptimeRobot. UptimeRobot has no dashboard screen for connected apps: a sign-in that was never disconnected here ends when the user changes their UptimeRobot password.
 
 ## Privacy
 
-Nothing is sent anywhere until the user enters their own key, and the admin has to install the plugin and add it to a plan first. The names of domains whose switch is on are sent to UptimeRobot (uptimerobot.com), which then checks those sites from its own servers. Nothing is sent for domains that stay off. The connect form says so.
+Nothing is sent anywhere until the user connects their own account, and the admin has to install the plugin and add it to a plan first. The names of domains whose switch is on are sent to UptimeRobot (uptimerobot.com), which then checks those sites from its own servers. Nothing is sent for domains that stay off. The connect form says so.
 
 ## How it works
 
@@ -37,21 +46,26 @@ Plugins can only run commands in the user's own containers, so every action is a
 | action | params | does |
 |---|---|---|
 | `domains` | none | lists the vhost folders of the web server |
-| `status` | none | is a key saved, the account email and how many monitors are used of the limit |
+| `status` | none | is an account connected, and how (sign-in or key), the email and how many monitors are used of the limit |
+| `oauth_start` | `redirect_uri` | registers the panel with UptimeRobot (once per address) and returns the sign-in URL, with PKCE and a state value |
+| `oauth_finish` | `code`, `state` | checks the state and swaps the code for tokens; refused after 15 minutes |
 | `connect` | `api_key` | checks the key with UptimeRobot and saves it only if it can create monitors |
-| `disconnect` | none | deletes the saved key; the monitors stay in UptimeRobot |
-| `list` | none | the monitors this plugin manages, with status and uptime |
+| `disconnect` | none | revokes the sign-in or deletes the saved key; the monitors stay in UptimeRobot |
+| `list` | none | the monitors this plugin manages, with status and (with a key) uptime |
 | `enable` | `domain`, `scheme` | creates a monitor, or adopts an existing one for the same URL |
 | `disable` | `monitor_id` | deletes a monitor the plugin created; an adopted one is only taken off the list |
 | `forget` | `monitor_id` | takes a monitor off the list and leaves it in UptimeRobot (the **Keep** button) |
 
-The key and the list of managed monitor IDs are kept in `/var/www/html/.uptimerobot/config.json` (folder `0700`, file `0600`), the user's home, outside every document root. Writes go through a new temp file and `rename`, and the scripts refuse to read or write through a symlink. The plugin only touches monitors whose IDs are in that file.
+The key or the sign-in tokens, and the list of managed monitor IDs, are kept in `/var/www/html/.uptimerobot/config.json` (folder `0700`, file `0600`), the user's home, outside every document root. Writes go through a new temp file and `rename`, and the scripts refuse to read or write through a symlink. The plugin only touches monitors whose IDs are in that file.
 
-The key is never printed: not in the page, not in action output, not in errors. Every action exits 0 and reports errors in its JSON, because the panel logs the full command line of an action that exits non-zero, and `connect` has the key on its command line.
+Keys, tokens and sign-in codes are never printed: not in the page, not in action output, not in errors. Every action exits 0 and reports errors in its JSON, because the panel logs the full command line of an action that exits non-zero, and `connect` and `oauth_finish` have a secret on theirs. The page removes the sign-in code from the address bar as soon as it loads.
 
 ### Which UptimeRobot API
 
-The plugin uses API v2 (`https://api.uptimerobot.com/v2/`). v3 is newer, but it has no call that returns uptime for many monitors at once: the page would need three requests per monitor, and the free plan allows 10 requests a minute. v2 returns everything in one `getMonitors` call. v2 is documented as legacy with no end date announced. The one v3 call is the read-only key check in `connect`: it tries to edit monitor 0, which doesn't exist, and a read-only key gets error `003-001` before UptimeRobot looks for the monitor.
+- **Sign-in:** OAuth with dynamic client registration and PKCE at `https://mcp.uptimerobot.com/mcp/oauth/`. Those tokens only work on UptimeRobot's MCP server (`https://mcp.uptimerobot.com/mcp`), so the plugin calls its tools (`get-user`, `list-monitors`, `create-monitor`, `delete-monitor`) over plain JSON-RPC. Access tokens last an hour; refresh tokens work once, so each new one is saved under the lock before anything else happens.
+- **API key:** API v2 (`https://api.uptimerobot.com/v2/`). v3 is newer, but it has no call that returns uptime for many monitors at once: the page would need three requests per monitor, and the free plan allows 10 requests a minute. v2 returns everything in one `getMonitors` call. v2 is documented as legacy with no end date announced. The one v3 call is the read-only key check in `connect`: it tries to edit monitor 0, which doesn't exist, and a read-only key gets error `003-001` before UptimeRobot looks for the monitor.
+
+Both count against the same UptimeRobot rate limit (10 requests a minute on the free plan). A page load uses two, a switch three. The requests carry their own User-Agent, because UptimeRobot's Cloudflare refuses some clients without one.
 
 ## Development
 

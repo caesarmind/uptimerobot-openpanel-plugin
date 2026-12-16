@@ -63,3 +63,9 @@
 .dark .ur-badge-down { background: rgb(127 29 29 / .4); color: #fca5a5; }
 .dark .ur-badge-seems { background: rgb(124 45 18 / .4); color: #fdba74; }
 .dark .ur-badge-paused, .dark .ur-badge-pending { background: #1f2937; color: #d1d5db; }
+
+.ur-btn-lg { padding: .5rem 1rem; }
+.ur-link { display: inline-flex; align-items: center; gap: .375rem; border: 0; background: none; padding: 0; font-size: .875rem; font-weight: 500; color: #374151; cursor: pointer; }
+.ur-link:hover { color: #111827; text-decoration: underline; text-underline-offset: 4px; }
+.dark .ur-link { color: #d1d5db; }
+.dark .ur-link:hover { color: #f9fafb; }

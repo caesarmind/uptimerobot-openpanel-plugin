@@ -1,11 +1,11 @@
-// the monitors this plugin created or adopted, with status and uptime
+// the monitors this plugin created or adopted, with status and (with an API key) uptime
 // saved ids that no longer exist in UptimeRobot (deleted on the dashboard) are dropped
 ur_lock();
 $cfg = ur_need();
 if (!$cfg['monitors']) {
-    ur_out(['monitors' => []]);
+    ur_out(['monitors' => [], 'uptime' => $cfg['auth'] === 'key']);
 }
-[$found, $err] = ur_fetch($cfg['api_key'], array_column($cfg['monitors'], 'id'));
+[$found, $err] = ur_fetch($cfg, array_column($cfg['monitors'], 'id'));
 if ($err !== null) {
     ur_fail('Could not load your monitors: ' . $err);
 }
@@ -19,19 +19,8 @@ foreach ($cfg['monitors'] as $domain => $m) {
         $changed = true;
         continue;
     }
-    $ratios = array_pad(explode('-', (string) ($r['custom_uptime_ratio'] ?? '')), 3, '');
-    $out[] = [
+    $out[] = $r + [
         'domain' => $domain,
-        'id' => $m['id'],
-        'url' => (string) ($r['url'] ?? $m['url']),
-        'name' => (string) ($r['friendly_name'] ?? ''),
-        'status' => (int) ($r['status'] ?? 1),
-        'uptime' => [
-            'day' => is_numeric($ratios[0]) ? (float) $ratios[0] : null,
-            'week' => is_numeric($ratios[1]) ? (float) $ratios[1] : null,
-            'month' => is_numeric($ratios[2]) ? (float) $ratios[2] : null,
-            'all' => is_numeric($r['all_time_uptime_ratio'] ?? null) ? (float) $r['all_time_uptime_ratio'] : null,
-        ],
         'adopted' => $m['adopted'],
         'dashboard' => ur_dashboard($m['id']),
     ];
@@ -39,4 +28,4 @@ foreach ($cfg['monitors'] as $domain => $m) {
 if ($changed) {
     ur_save($cfg);
 }
-ur_out(['monitors' => $out, 'dropped' => $changed]);
+ur_out(['monitors' => $out, 'dropped' => $changed, 'uptime' => $cfg['auth'] === 'key']);

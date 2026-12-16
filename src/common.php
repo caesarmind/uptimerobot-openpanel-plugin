@@ -3,22 +3,29 @@
 //
 // Every action prints one JSON object and exits 0, errors included ({"ok": false, "error": "..."}).
 // When an action exits non-zero the panel logs its whole command line, and connect has the API key on it.
+//
+// Two ways in: "Connect with UptimeRobot" (OAuth, the monitors are then managed through UptimeRobot's
+// MCP server, the only place their OAuth tokens work) or an API key (API v2).
 
 const UR_DIR = '/var/www/html/.uptimerobot';
 const UR_FILE = UR_DIR . '/config.json';
 const UR_LOCK = UR_DIR . '/.lock';
 const UR_API = 'https://api.uptimerobot.com/v2/';
 const UR_API3 = 'https://api.uptimerobot.com/v3/';
+const UR_OAUTH = 'https://mcp.uptimerobot.com/mcp/oauth/';
+const UR_MCP = 'https://mcp.uptimerobot.com/mcp';
+const UR_UA = 'OpenPanel-UptimeRobot-Plugin/1.1';
 const UR_TIMEOUT = 15;
 const UR_DOMAIN_RE = '/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/';
 const UR_KEY_RE = '/^[A-Za-z0-9_-]{10,128}$/';
+const UR_STATUS = ['PAUSED' => 0, 'STARTED' => 1, 'UP' => 2, 'LOOKS_DOWN' => 8, 'DOWN' => 9];
 
 // notices and deprecations would land in the output and break the JSON
 ini_set('display_errors', '0');
 ini_set('log_errors', '0');
 error_reporting(E_ALL);
 $GLOBALS['ur_done'] = false;
-$GLOBALS['ur_key'] = '';
+$GLOBALS['ur_secrets'] = [];
 
 // a fatal error still answers in JSON and exits 0
 register_shutdown_function(function () {
@@ -39,10 +46,19 @@ function ur_fail($msg) {
     ur_out(['ok' => false, 'error' => ur_redact($msg)]);
 }
 
-// the key never leaves this process, not even inside an error message
+// keys, tokens and codes never leave this process, not even inside an error message
+function ur_secret($s) {
+    if (is_string($s) && strlen($s) >= 8) {
+        $GLOBALS['ur_secrets'][] = $s;
+    }
+}
+
 function ur_redact($text) {
-    $key = $GLOBALS['ur_key'];
-    return $key === '' ? (string) $text : str_replace($key, '[API key]', (string) $text);
+    $text = (string) $text;
+    foreach ($GLOBALS['ur_secrets'] as $s) {
+        $text = str_replace($s, '[secret]', $text);
+    }
+    return $text;
 }
 
 function ur_domain($d) {
@@ -60,6 +76,9 @@ function ur_monitor_id($id) {
 }
 
 // ---- config: /var/www/html/.uptimerobot/config.json, outside every document root ----
+//
+// {"auth": "oauth" or "key", "api_key": "...", "oauth": {client_id, client_secret, access_token, refresh_token, expires_at},
+//  "pending": {state, verifier, redirect_uri, client_id, client_secret, created}, "email": "...", "monitors": {"example.com": {...}}}
 
 function ur_check_paths() {
     foreach ([UR_DIR, UR_FILE, UR_LOCK] as $p) {
@@ -69,14 +88,24 @@ function ur_check_paths() {
     }
 }
 
-// null when no key is saved
+function ur_connected($cfg) {
+    if (!$cfg) {
+        return false;
+    }
+    if (($cfg['auth'] ?? '') === 'oauth') {
+        return is_string($cfg['oauth']['refresh_token'] ?? null) && $cfg['oauth']['refresh_token'] !== '';
+    }
+    return ($cfg['auth'] ?? '') === 'key' && is_string($cfg['api_key'] ?? null) && preg_match(UR_KEY_RE, $cfg['api_key']);
+}
+
+// the saved config, null when there is none
 function ur_load() {
     ur_check_paths();
     if (!is_file(UR_FILE)) {
         return null;
     }
     $cfg = json_decode((string) file_get_contents(UR_FILE), true);
-    if (!is_array($cfg) || !is_string($cfg['api_key'] ?? null) || !preg_match(UR_KEY_RE, $cfg['api_key'])) {
+    if (!is_array($cfg)) {
         ur_fail('The saved settings in ' . UR_FILE . ' are damaged. Disconnect and connect again.');
     }
     $monitors = [];
@@ -91,13 +120,16 @@ function ur_load() {
         }
     }
     $cfg['monitors'] = $monitors;
-    $GLOBALS['ur_key'] = $cfg['api_key'];
+    foreach ([$cfg['api_key'] ?? '', $cfg['oauth']['access_token'] ?? '', $cfg['oauth']['refresh_token'] ?? '',
+              $cfg['oauth']['client_secret'] ?? '', $cfg['pending']['client_secret'] ?? '', $cfg['pending']['verifier'] ?? ''] as $s) {
+        ur_secret($s);
+    }
     return $cfg;
 }
 
 function ur_need() {
     $cfg = ur_load();
-    if (!$cfg) {
+    if (!ur_connected($cfg)) {
         ur_fail('Connect your UptimeRobot account first.');
     }
     return $cfg;
@@ -111,7 +143,7 @@ function ur_mkdir() {
     @chmod(UR_DIR, 0700);
 }
 
-// one change at a time: enable, disable and list all read, change and write the same file
+// one action at a time: they read, change and write the same file, and an OAuth refresh token works only once
 function ur_lock() {
     ur_mkdir();
     $fh = @fopen(UR_LOCK, 'c');
@@ -125,12 +157,16 @@ function ur_lock() {
 // writes through a new temp file and rename, so it never follows a symlink and is never half written
 function ur_save($cfg) {
     ur_mkdir();
-    ksort($cfg['monitors']);
-    $json = json_encode([
-        'api_key' => $cfg['api_key'],
-        'email' => $cfg['email'] ?? '',
-        'monitors' => (object) $cfg['monitors'],
-    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
+    $out = [];
+    foreach (['auth', 'api_key', 'oauth', 'pending', 'email'] as $k) {
+        if (isset($cfg[$k]) && $cfg[$k] !== '' && $cfg[$k] !== []) {
+            $out[$k] = $cfg[$k];
+        }
+    }
+    $monitors = $cfg['monitors'] ?? [];
+    ksort($monitors);
+    $out['monitors'] = (object) $monitors;
+    $json = json_encode($out, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
     $tmp = UR_DIR . '/.config.json.' . getmypid() . '.tmp';
     $old = umask(077);
     $fh = @fopen($tmp, 'x');
@@ -150,10 +186,11 @@ function ur_forget_config() {
     @rmdir(UR_DIR);
 }
 
-// ---- UptimeRobot API ----
+// ---- HTTP ----
 
-// one HTTPS request, returns [http status, body] or fails with a message that never holds the key
+// one HTTPS request, returns [http status, body] or fails with a message that never holds a secret
 function ur_http($method, $url, $headers, $body) {
+    $headers[] = 'User-Agent: ' . UR_UA; // UptimeRobot's Cloudflare refuses requests without one
     if (function_exists('curl_init')) {
         $ch = curl_init($url);
         curl_setopt_array($ch, [
@@ -174,8 +211,7 @@ function ur_http($method, $url, $headers, $body) {
         if ($resp === false) {
             ur_fail('Could not reach UptimeRobot: ' . curl_error($ch));
         }
-        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        return [$status, (string) $resp];
+        return [(int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE), (string) $resp];
     }
     $ctx = stream_context_create([
         'http' => [
@@ -202,9 +238,17 @@ function ur_http($method, $url, $headers, $body) {
     return [$status, (string) $resp];
 }
 
-// API v2 call, returns [data, error]; error is null when stat is ok
+function ur_form($url, $fields) {
+    [$status, $resp] = ur_http('POST', $url, ['Content-Type: application/x-www-form-urlencoded', 'Accept: application/json'], http_build_query($fields));
+    $data = json_decode($resp, true);
+    return [$status, is_array($data) ? $data : []];
+}
+
+// ---- API key: API v2 ----
+
+// returns [data, error]; error is null when stat is ok
 function ur_call($method, $fields, $key) {
-    $GLOBALS['ur_key'] = $key;
+    ur_secret($key);
     $body = http_build_query(array_merge(['api_key' => $key, 'format' => 'json'], $fields));
     [$status, $resp] = ur_http('POST', UR_API . $method, [
         'Content-Type: application/x-www-form-urlencoded',
@@ -228,7 +272,7 @@ function ur_call($method, $fields, $key) {
 
 // API v3 call with the key as bearer token, returns [http status, decoded body]
 function ur_call3($method, $path, $key, $json = null) {
-    $GLOBALS['ur_key'] = $key;
+    ur_secret($key);
     $headers = ['Authorization: Bearer ' . $key, 'Accept: application/json'];
     if ($json !== null) {
         $headers[] = 'Content-Type: application/json';
@@ -238,26 +282,212 @@ function ur_call3($method, $path, $key, $json = null) {
     return [$status, is_array($data) ? $data : []];
 }
 
-// our monitors as UptimeRobot has them, keyed by id; null when the request failed
-function ur_fetch($key, $ids) {
+// ---- OAuth ----
+
+// a fresh access token, refreshed (and saved) when it runs out; the caller holds the lock
+function ur_token(&$cfg, $force = false) {
+    $o = $cfg['oauth'];
+    if (!$force && ($o['expires_at'] ?? 0) > time() + 60 && ($o['access_token'] ?? '') !== '') {
+        return $o['access_token'];
+    }
+    [$status, $t] = ur_form(UR_OAUTH . 'token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $o['refresh_token'],
+        'client_id' => $o['client_id'],
+        'client_secret' => $o['client_secret'],
+    ]);
+    if (empty($t['access_token'])) {
+        if (($t['error'] ?? '') === 'invalid_grant') {
+            ur_fail('UptimeRobot ended this connection (the password was changed or access was removed). Disconnect and connect again.');
+        }
+        ur_fail('Could not renew the UptimeRobot sign-in (HTTP ' . $status . '). Try again in a minute.');
+    }
+    ur_secret($t['access_token']);
+    ur_secret($t['refresh_token'] ?? '');
+    // refresh tokens work once: the new one has to be saved before anything else can fail
+    $cfg['oauth']['access_token'] = $t['access_token'];
+    $cfg['oauth']['refresh_token'] = $t['refresh_token'] ?? $o['refresh_token'];
+    $cfg['oauth']['expires_at'] = time() + (int) ($t['expires_in'] ?? 3600);
+    ur_save($cfg);
+    return $t['access_token'];
+}
+
+// calls a tool on UptimeRobot's MCP server, returns [result, error]
+function ur_mcp(&$cfg, $tool, $args, $retried = false) {
+    $token = ur_token($cfg);
+    $msg = ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => $tool, 'arguments' => (object) $args]];
+    [$status, $resp] = ur_http('POST', UR_MCP, [
+        'Content-Type: application/json',
+        'Accept: application/json, text/event-stream',
+        'MCP-Protocol-Version: 2025-06-18',
+        'Authorization: Bearer ' . $token,
+    ], json_encode($msg));
+    if ($status === 401 && !$retried) {
+        ur_token($cfg, true);
+        return ur_mcp($cfg, $tool, $args, true);
+    }
+    if ($status === 429) {
+        return [null, 'UptimeRobot is limiting requests from this account. Wait a minute and try again.'];
+    }
+    // the answer is plain JSON or a server-sent event with the JSON on a data: line
+    $data = json_decode($resp, true);
+    if (!is_array($data)) {
+        foreach (preg_split('/\r?\n/', $resp) as $line) {
+            if (strncmp($line, 'data:', 5) === 0) {
+                $d = json_decode(trim(substr($line, 5)), true);
+                if (is_array($d) && isset($d['jsonrpc'])) {
+                    $data = $d;
+                }
+            }
+        }
+    }
+    if (!is_array($data)) {
+        return [null, 'UptimeRobot sent an unexpected answer (HTTP ' . $status . ').'];
+    }
+    if (isset($data['error'])) {
+        return [null, ur_redact($data['error']['message'] ?? 'UptimeRobot refused the request.')];
+    }
+    $r = $data['result'] ?? [];
+    $text = '';
+    foreach ((array) ($r['content'] ?? []) as $c) {
+        if (($c['type'] ?? '') === 'text') {
+            $text .= $c['text'];
+        }
+    }
+    if (!empty($r['isError'])) {
+        if (stripos($text, 'rate limit') !== false) {
+            return [null, 'UptimeRobot is limiting requests from this account. Wait a minute and try again.'];
+        }
+        // the tool errors are written for chat: drop the markdown
+        $text = trim(preg_replace('/[*_`#]+|\x{26A0}\x{FE0F}?/u', '', $text));
+        return [null, ur_redact($text !== '' ? $text : 'UptimeRobot refused the request.')];
+    }
+    $out = $r['structuredContent'] ?? json_decode($text, true);
+    return [is_array($out) ? $out : [], null];
+}
+
+// ---- one interface for both ways in ----
+
+function ur_norm_v2($m) {
+    $ratios = array_pad(explode('-', (string) ($m['custom_uptime_ratio'] ?? '')), 3, '');
+    $num = fn($v) => is_numeric($v) ? (float) $v : null;
+    return [
+        'id' => (int) $m['id'],
+        'url' => (string) ($m['url'] ?? ''),
+        'name' => (string) ($m['friendly_name'] ?? ''),
+        'status' => (int) ($m['status'] ?? 1),
+        'uptime' => ['day' => $num($ratios[0]), 'week' => $num($ratios[1]), 'month' => $num($ratios[2]), 'all' => $num($m['all_time_uptime_ratio'] ?? null)],
+        'since' => '',
+    ];
+}
+
+function ur_norm_mcp($m) {
+    return [
+        'id' => (int) $m['id'],
+        'url' => (string) ($m['url'] ?? ''),
+        'name' => (string) ($m['name'] ?? $m['friendlyName'] ?? ''),
+        'status' => UR_STATUS[strtoupper((string) ($m['status'] ?? ''))] ?? 1,
+        'uptime' => null, // the MCP server has no per-monitor uptime ratios
+        'since' => (string) ($m['currentStateDuration'] ?? ''),
+    ];
+}
+
+// [email, monitor limit, monitors used, error]
+function ur_account(&$cfg) {
+    if ($cfg['auth'] === 'oauth') {
+        [$u, $err] = ur_mcp($cfg, 'get-user', []);
+        if ($err !== null) {
+            return [null, 0, 0, $err];
+        }
+        return [(string) ($u['email'] ?? ''), (int) ($u['monitorLimit'] ?? 0), (int) ($u['monitorsCount'] ?? 0), null];
+    }
+    [$data, $err] = ur_call('getAccountDetails', [], $cfg['api_key']);
+    if ($err !== null) {
+        return [null, 0, 0, $err];
+    }
+    $a = (array) ($data['account'] ?? []);
+    return [(string) ($a['email'] ?? ''), (int) ($a['monitor_limit'] ?? 0),
+        (int) ($a['up_monitors'] ?? 0) + (int) ($a['down_monitors'] ?? 0) + (int) ($a['paused_monitors'] ?? 0), null];
+}
+
+// our monitors as UptimeRobot has them, keyed by id: [found, error]; found is complete only when error is null
+function ur_fetch(&$cfg, $ids) {
+    $ids = array_values(array_unique($ids));
     $found = [];
-    foreach (array_chunk(array_values(array_unique($ids)), 50) as $chunk) {
+    if (!$ids) {
+        return [$found, null];
+    }
+    if ($cfg['auth'] === 'oauth') {
+        // list-monitors can't filter by id, so walk every page (100 a page, stop after 2000 monitors)
+        $want = array_flip($ids);
+        $cursor = null;
+        for ($page = 0; $page < 20; $page++) {
+            [$r, $err] = ur_mcp($cfg, 'list-monitors', $cursor === null ? ['limit' => 100] : ['limit' => 100, 'cursor' => $cursor]);
+            if ($err !== null) {
+                return [null, $err];
+            }
+            foreach ((array) ($r['monitors'] ?? []) as $m) {
+                if (isset($m['id'], $want[(int) $m['id']])) {
+                    $found[(int) $m['id']] = ur_norm_mcp($m);
+                }
+            }
+            if (empty($r['hasMore']) || !is_numeric($r['nextCursor'] ?? null)) {
+                return [$found, null];
+            }
+            $cursor = (int) $r['nextCursor'];
+        }
+        return [null, 'This UptimeRobot account has too many monitors to list.'];
+    }
+    foreach (array_chunk($ids, 50) as $chunk) {
         [$data, $err] = ur_call('getMonitors', [
             'monitors' => implode('-', $chunk),
             'custom_uptime_ratios' => '1-7-30',
             'all_time_uptime_ratio' => '1',
             'limit' => '50',
-        ], $key);
+        ], $cfg['api_key']);
         if ($err !== null) {
             return [null, $err];
         }
         foreach ((array) ($data['monitors'] ?? []) as $m) {
             if (isset($m['id'])) {
-                $found[(int) $m['id']] = $m;
+                $found[(int) $m['id']] = ur_norm_v2($m);
             }
         }
     }
     return [$found, null];
+}
+
+// monitors whose URL or name contains the domain: [list, error]
+function ur_search(&$cfg, $domain) {
+    if ($cfg['auth'] === 'oauth') {
+        [$r, $err] = ur_mcp($cfg, 'list-monitors', ['url' => $domain, 'limit' => 100]);
+        return $err !== null ? [null, $err] : [array_map('ur_norm_mcp', array_filter((array) ($r['monitors'] ?? []), fn($m) => isset($m['id']))), null];
+    }
+    [$data, $err] = ur_call('getMonitors', ['search' => $domain, 'limit' => '50'], $cfg['api_key']);
+    return $err !== null ? [null, $err] : [array_map('ur_norm_v2', array_filter((array) ($data['monitors'] ?? []), fn($m) => isset($m['id']))), null];
+}
+
+// [new monitor id, error]; no interval is sent, so the account's default applies
+function ur_create(&$cfg, $url, $name) {
+    if ($cfg['auth'] === 'oauth') {
+        [$r, $err] = ur_mcp($cfg, 'create-monitor', ['friendlyName' => $name, 'type' => 'HTTP', 'url' => $url]);
+        if ($err !== null) {
+            return [0, $err];
+        }
+        return [(int) ($r['id'] ?? $r['monitor']['id'] ?? 0), null];
+    }
+    [$data, $err] = ur_call('newMonitor', ['type' => '1', 'url' => $url, 'friendly_name' => $name], $cfg['api_key']);
+    return $err !== null ? [0, $err] : [(int) ($data['monitor']['id'] ?? 0), null];
+}
+
+// error or null
+function ur_delete(&$cfg, $id) {
+    if ($cfg['auth'] === 'oauth') {
+        [, $err] = ur_mcp($cfg, 'delete-monitor', ['monitorId' => $id]);
+        return $err;
+    }
+    [, $err] = ur_call('deleteMonitor', ['id' => (string) $id], $cfg['api_key']);
+    return $err;
 }
 
 function ur_dashboard($id) {
@@ -266,4 +496,22 @@ function ur_dashboard($id) {
 
 function ur_same_url($a, $b) {
     return strcasecmp(rtrim((string) $a, '/'), rtrim((string) $b, '/')) === 0;
+}
+
+// ends an OAuth sign-in at UptimeRobot, true when both tokens were revoked
+function ur_revoke($cfg) {
+    $o = $cfg['oauth'] ?? [];
+    $ok = true;
+    foreach (['refresh_token', 'access_token'] as $kind) {
+        if (!empty($o[$kind])) {
+            [$status] = ur_form(UR_OAUTH . 'revoke', [
+                'token' => $o[$kind],
+                'token_type_hint' => $kind,
+                'client_id' => $o['client_id'] ?? '',
+                'client_secret' => $o['client_secret'] ?? '',
+            ]);
+            $ok = $ok && $status >= 200 && $status < 300;
+        }
+    }
+    return $ok;
 }

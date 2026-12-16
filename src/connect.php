@@ -1,11 +1,11 @@
-// checks the key with UptimeRobot and saves it only if it can create and delete monitors
+// connects with an API key: checks it with UptimeRobot and saves it only if it can create and delete monitors
 // argv: api_key
 $key = trim($argv[1] ?? '');
+ur_secret($key);
 if (!preg_match(UR_KEY_RE, $key)) {
     ur_fail('That does not look like an UptimeRobot API key.');
 }
-$GLOBALS['ur_key'] = $key;
-if (ur_load()) {
+if (ur_connected(ur_load())) {
     ur_fail('An UptimeRobot account is already connected. Disconnect it first.');
 }
 
@@ -25,8 +25,13 @@ if ($code === '003-001' || $code === '000-006') {
 
 $a = (array) ($data['account'] ?? []);
 ur_lock();
-if (ur_load()) {
+$cfg = ur_load() ?? ['monitors' => []];
+if (ur_connected($cfg)) {
     ur_fail('An UptimeRobot account is already connected. Disconnect it first.');
 }
-ur_save(['api_key' => $key, 'email' => (string) ($a['email'] ?? ''), 'monitors' => []]);
-ur_out(['connected' => true, 'email' => (string) ($a['email'] ?? '')]);
+unset($cfg['pending'], $cfg['oauth']);
+$cfg['auth'] = 'key';
+$cfg['api_key'] = $key;
+$cfg['email'] = (string) ($a['email'] ?? '');
+ur_save($cfg);
+ur_out(['connected' => true, 'email' => $cfg['email']]);
